@@ -68,6 +68,9 @@
 | `HARNESS_ALREADY_REPORTED` | 409 | 이미 신고한 차단 건 |
 | `HARNESS_REPORT_NOT_FOUND` | 404 | 조회할 신고 없음 |
 | `HARNESS_REPORT_FORBIDDEN` | 403 | 본인의 신고가 아님 |
+| `HARNESS_RULE_NOT_FOUND` | 404 | 수정하거나 이력을 조회할 규칙 없음 |
+| `HARNESS_RULE_CODE_EXISTS` | 409 | 이미 있는 규칙 코드로 등록 |
+| `HARNESS_RULE_INVALID_THRESHOLD` | 422 | 규칙에 없는 기준값 항목이거나 잘못된 값 |
 
 ## 연동 규격 (초안, 백엔드·tutor 확인 필요)
 
@@ -106,6 +109,21 @@ python -m app.domains.harness.default_rules <관리자 사용자 ID>
 
 - `default_rules.json`에서 DB에 없는 규칙만 등록하고 새 설정 버전 생성
 - 이미 등록된 규칙의 활성 여부와 기준값은 변경하지 않음
+
+### 하네스 규칙 관리 API
+
+| 메서드와 경로 | 용도 |
+| --- | --- |
+| `GET /api/harness-rules` | 규칙 목록, 최근 30일 차단·오탐 확정 건수 |
+| `POST /api/harness-rules` | 답변 검사 규칙(`POST_CALL`) 등록 |
+| `PATCH /api/harness-rules/{rule_id}` | 켜기·끄기, 기준값 수정. `threshold`는 바꿀 항목만 전달 |
+| `GET /api/harness-rules/{rule_id}/changes` | 변경 이력 (최신순) |
+
+- 변경할 때마다 규칙, 새 설정 버전, 변경 이력(`harness_rule_changes`)을 한 번에 저장. 바뀐 값이 없으면 저장하지 않음
+- 동시에 수정하면 하나씩 차례로 처리
+- 질문 검사와 실행 제한 규칙은 코드 변경이 필요해 새로 등록할 수 없음
+- 차단 기록이 규칙을 참조하므로 삭제 API 없이 끄기로 대신함
+- 네 API 모두 `require_admin`으로 관리자만 허용, 학생·강사는 `403`
 
 ### 차단 신고 HITL
 
