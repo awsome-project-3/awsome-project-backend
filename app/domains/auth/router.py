@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -13,6 +13,7 @@ from app.api.dependencies import auth_unavailable, get_auth_security, get_authen
 from app.core.security import ACCESS_TOKEN_SECONDS
 from app.db.session import get_db
 from app.domains.auth import service
+from app.domains.auth.errors import AuthErrorCode
 from app.domains.auth.schemas import CurrentAccountResponse, LoginRequest, LoginResponse
 from app.domains.auth.security_store import SecurityStoreUnavailable
 from app.domains.auth.settings import AuthSecurity
@@ -33,7 +34,11 @@ class AuthRoute(APIRoute):
                 ]
                 return JSONResponse(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": detail},
+                    content={
+                        "code": AuthErrorCode.AUTH_INVALID_REQUEST.name,
+                        "message": AuthErrorCode.AUTH_INVALID_REQUEST.message,
+                        "detail": detail,
+                    },
                 )
 
         return handle
@@ -67,21 +72,9 @@ def login(
             login_id=payload.login_id,
             password=payload.password.get_secret_value(),
         )
-    except service.LoginThrottled as error:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.",
-            headers={"Retry-After": str(error.retry_after), "Cache-Control": "no-store"},
-        ) from None
     except SecurityStoreUnavailable:
         raise auth_unavailable() from None
 
-    if token is None:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "아이디 또는 비밀번호를 확인하세요.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
     response.headers["Cache-Control"] = "no-store"
     return LoginResponse(access_token=token, expires_in=ACCESS_TOKEN_SECONDS)
 

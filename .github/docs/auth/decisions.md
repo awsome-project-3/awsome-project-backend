@@ -100,6 +100,72 @@ flowchart TD
 | `app/api/dependencies.py` | HTTPS 검사, Bearer 토큰 추출, 현재 사용자 주입, 역할 검사 및 공통 인증 오류 변환 |
 | `app/core/security.py` | 설정에서 전달받은 키로 JWT 서명·검증, 인증 클레임 확인 |
 
+## 공통 예외 처리
+
+공통 구조와 도메인 오류 추가 절차는 [아키텍처 문서](../architecture.md#오류-정의와-공통-예외-처리) 기준 적용.
+
+| 설계 결정 | 목적 |
+| --- | --- |
+| 인증 오류를 `domains/auth/errors.py`에 배치 | 인증 서비스와 오류를 함께 수정·리뷰, 담당 도메인 안에서 변경 관리 |
+| 공통 예외·핸들러를 `core/exceptions.py`에 배치 | 도메인 간 동일한 오류 응답 형식·헤더 처리 |
+| 인증 업무 로직을 `domains/auth/service.py`에 배치 | 로그인 판단·토큰 폐기 등 업무 책임 유지 |
+| 도메인별 Enum과 접두사 사용 | 담당자가 자신의 `errors.py`에 오류 추가, 공통 핸들러 수정 없이 사용 |
+
+| 위치 | 책임 |
+| --- | --- |
+| `app/core/exceptions.py` | 공통 `ErrorCode` 기반, `AppException`, JSON 응답 핸들러 |
+| `app/domains/auth/errors.py` | 인증 오류 코드·HTTP 상태·메시지 정의 |
+| `app/main.py` | 공통 핸들러 1회 등록 |
+| 각 도메인의 `errors.py` | 담당 팀원의 오류 코드 추가·관리. 공통 핸들러 수정 없이 사용 |
+| 서비스·의존성 | 업무·권한 조건에 따라 `AppException` 발생 |
+| 인증 라우터 | Pydantic 검증 오류를 `AUTH_INVALID_REQUEST`로 변환. 입력값을 제외한 필드별 `detail` 포함 |
+
+흐름 — 서비스·의존성 예외 발생 → 공통 핸들러 → HTTP 상태·JSON·헤더 응답
+
+| 코드 | HTTP | 메시지 |
+| --- | --- | --- |
+| `AUTH_FAILED` | 401 | 아이디 또는 비밀번호를 확인하세요. |
+| `AUTH_REQUIRED` | 401 | 로그인이 필요합니다. |
+| `AUTH_STUDENT_REQUIRED` | 403 | 수강생만 이용할 수 있습니다. |
+| `AUTH_HTTPS_REQUIRED` | 400 | HTTPS 연결이 필요합니다. |
+| `AUTH_INVALID_REQUEST` | 422 | 요청 형식을 확인하세요. |
+| `AUTH_LOGIN_RATE_LIMITED` | 429 | 로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요. |
+| `AUTH_UNAVAILABLE` | 503 | 현재 인증 서비스를 이용할 수 없습니다. |
+
+팀 추가 규칙 — 도메인별 `ErrorCode` 상속 Enum에 항목 추가, `@unique`로 같은 Enum 내 중복 값 검사, 이름에 도메인 접두사 사용
+
+```python
+# app/domains/auth/errors.py
+from enum import unique
+
+from app.core.exceptions import ErrorCode
+
+
+@unique
+class AuthErrorCode(ErrorCode):
+    AUTH_FAILED = (401, "아이디 또는 비밀번호를 확인하세요.")
+```
+
+```python
+# 서비스·의존성의 사용 예시
+from app.core.exceptions import AppException
+from app.domains.auth.errors import AuthErrorCode
+
+raise AppException(
+    AuthErrorCode.AUTH_FAILED,
+    headers={"WWW-Authenticate": "Bearer"},
+)
+```
+
+```json
+{
+  "code": "AUTH_FAILED",
+  "message": "아이디 또는 비밀번호를 확인하세요."
+}
+```
+
+등록 대상은 `AppException`. 다른 도메인의 기존 `HTTPException` 응답은 해당 도메인의 전환 시 반영. 인증 입력 검증 응답만 공통 코드와 필드별 `detail`을 함께 제공.
+
 ## 입력·인증 정책
 
 | 항목 | 정책 |

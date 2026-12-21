@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from pwdlib import PasswordHash
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import AppException
 from app.core.security import AccessToken, decode_access_token, issue_access_token
 from app.domains.auth import repository
+from app.domains.auth.errors import AuthErrorCode
 from app.domains.auth.schemas import AccountRegistration
 from app.domains.auth.settings import AuthSecurity
 
@@ -21,12 +23,6 @@ class AuthenticatedAccount:
     display_name: str
     role: str
     token: AccessToken
-
-
-class LoginThrottled(Exception):
-    def __init__(self, retry_after: int) -> None:
-        super().__init__(retry_after)
-        self.retry_after = retry_after
 
 
 def register_account(db: Session, registration: AccountRegistration) -> int:
@@ -46,17 +42,22 @@ def register_account(db: Session, registration: AccountRegistration) -> int:
 
 def login(
     db: Session, security: AuthSecurity, *, client_ip: str, login_id: str, password: str
-) -> str | None:
+) -> str:
     normalized_id = login_id.lower()
     retry_after = security.store.login_retry_after(client_ip, normalized_id)
     if retry_after:
-        raise LoginThrottled(retry_after)
+        raise AppException(
+            AuthErrorCode.AUTH_LOGIN_RATE_LIMITED,
+            headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
+        )
 
     user = repository.get_user_by_login_id(db, normalized_id)
     password_hash = user.password_hash if user else _DUMMY_PASSWORD_HASH
     verified = password_hasher.verify(password, password_hash)
     if not verified or user is None or user.status != "ACTIVE":
-        return None
+        raise AppException(
+            AuthErrorCode.AUTH_FAILED, headers={"WWW-Authenticate": "Bearer"}
+        )
     return issue_access_token(user.id, security.signing_key)
 
 

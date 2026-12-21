@@ -68,6 +68,11 @@ def test_login_rejects_invalid_credentials_without_database(auth_client, login_i
     result = client.post("/api/auth/login", json={"login_id": login_id, "password": password})
 
     assert result.status_code == 401
+    assert result.json() == {
+        "code": "AUTH_FAILED",
+        "message": "아이디 또는 비밀번호를 확인하세요.",
+    }
+    assert result.headers["WWW-Authenticate"] == "Bearer"
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer invalid"}])
@@ -76,6 +81,7 @@ def test_me_rejects_invalid_authentication_without_database(auth_client, headers
     response = client.get("/api/auth/me", headers=headers)
 
     assert response.status_code == 401
+    assert response.json()["code"] == "AUTH_REQUIRED"
     assert response.headers["WWW-Authenticate"] == "Bearer"
     find_active_user.assert_not_called()
 
@@ -93,6 +99,7 @@ def test_login_limits_normalized_account_even_from_another_ip(auth_client):
             "/api/auth/login", json={"login_id": " STUDENT01 ", "password": PASSWORD}
         )
     assert blocked.status_code == 429
+    assert blocked.json()["code"] == "AUTH_LOGIN_RATE_LIMITED"
     assert 0 < int(blocked.headers["Retry-After"]) <= 60
 
 
@@ -166,4 +173,15 @@ def test_login_rejects_invalid_signing_key_without_querying_user(auth_client, mo
     response = client.post("/api/auth/login", json={"login_id": "student01", "password": PASSWORD})
 
     assert response.status_code == 503
+    assert response.json()["code"] == "AUTH_UNAVAILABLE"
     lookup.assert_not_called()
+
+
+def test_validation_error_has_common_code_without_exposing_input(auth_client):
+    client, _ = auth_client
+    response = client.post("/api/auth/login", json={"password": PASSWORD})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "AUTH_INVALID_REQUEST"
+    assert PASSWORD not in response.text
+    assert "input" not in response.json()["detail"][0]
