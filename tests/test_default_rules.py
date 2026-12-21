@@ -21,7 +21,7 @@ def test_registers_every_rule_the_gateway_uses(db):
     version = db.scalars(select(HarnessConfigVersion)).one()
     assert (version.version_no, version.created_by) == (1, ADMIN)
     assert version.snapshot["TOKEN-LIMIT"]["enabled"]
-    assert version.snapshot["TOKEN-LIMIT"]["threshold"]["max_tokens"] == 4000
+    assert version.snapshot["TOKEN-LIMIT"]["threshold"]["max_tokens"] == 8000
 
 
 def test_existing_rules_are_kept(db):

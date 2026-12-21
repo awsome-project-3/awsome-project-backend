@@ -11,6 +11,16 @@ pgvector
 langgraph
 litellm
 boto3
+
+# RAG
+pydantic-settings
+python-dotenv
+alembic
+python-multipart
+pypdf
+beautifulsoup4
+httpx
+
 mcp>=2
 awslabs.aws-documentation-mcp-server
 
