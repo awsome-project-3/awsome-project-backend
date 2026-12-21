@@ -1,12 +1,18 @@
 import pytest
 from sqlalchemy import func, select
 
+from app.domains.harness.errors import HarnessErrorCode
 from app.domains.harness.models import BlockReport, GuardrailDecision, HarnessEvent
 
 URL = "/api/block-reports"
 STUDENT = 1
 OTHER_STUDENT = 2
 INSTRUCTOR = 3
+
+
+def assert_error(response, error: HarnessErrorCode) -> None:
+    assert response.status_code == error.status_code
+    assert response.json() == {"code": error.name, "message": error.message}
 
 
 @pytest.fixture
@@ -59,7 +65,8 @@ def test_same_event_is_reported_once(client, login, event, db):
     login(STUDENT)
     payload = {"event_id": event.id, "reason": "사유"}
     assert client.post(URL, json=payload).status_code == 201
-    assert client.post(URL, json=payload).status_code == 409
+    duplicate = client.post(URL, json=payload)
+    assert_error(duplicate, HarnessErrorCode.HARNESS_ALREADY_REPORTED)
     assert db.scalar(select(func.count()).select_from(BlockReport)) == 1
 
 
@@ -68,8 +75,10 @@ def test_other_students_cannot_report_or_read(client, login, event):
     report_id = client.post(URL, json={"event_id": event.id, "reason": "사유"}).json()["id"]
 
     login(OTHER_STUDENT)
-    assert client.post(URL, json={"event_id": event.id, "reason": "사유"}).status_code == 403
-    assert client.get(f"{URL}/{report_id}").status_code == 403
+    created = client.post(URL, json={"event_id": event.id, "reason": "사유"})
+    assert_error(created, HarnessErrorCode.HARNESS_EVENT_FORBIDDEN)
+    found = client.get(f"{URL}/{report_id}")
+    assert_error(found, HarnessErrorCode.HARNESS_REPORT_FORBIDDEN)
 
 
 @pytest.mark.parametrize("role", ["INSTRUCTOR", "ADMIN"])
@@ -86,11 +95,17 @@ def test_login_is_required(client, event):
 
 def test_missing_event_and_report(client, login):
     login(STUDENT)
-    assert client.post(URL, json={"event_id": 999999, "reason": "사유"}).status_code == 404
-    assert client.get(f"{URL}/999999").status_code == 404
+    created = client.post(URL, json={"event_id": 999999, "reason": "사유"})
+    assert_error(created, HarnessErrorCode.HARNESS_EVENT_NOT_FOUND)
+    found = client.get(f"{URL}/999999")
+    assert_error(found, HarnessErrorCode.HARNESS_REPORT_NOT_FOUND)
 
 
 @pytest.mark.parametrize("reason", ["", "   ", "가" * 1001])
 def test_invalid_reason_is_rejected(client, login, event, reason):
     login(STUDENT)
-    assert client.post(URL, json={"event_id": event.id, "reason": reason}).status_code == 422
+    response = client.post(URL, json={"event_id": event.id, "reason": reason})
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "HARNESS_INVALID_REQUEST"
+    assert set(body["detail"][0]) == {"type", "loc", "msg"}

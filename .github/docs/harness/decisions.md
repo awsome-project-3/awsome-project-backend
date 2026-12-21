@@ -53,7 +53,21 @@
 
 - 규칙 코드는 팀에서 정한 이름 사용. Figma의 `PII-01` 등과 ERD 설명의 `R-03`은 화면·설명용 예시
 - 차단 시 `harness_events`에 규칙, 당시 설정 버전, 메시지, 사용자, 강의, 응시 세션, `request_id`, `trace_id` 기록
+- `harness_events` 저장은 harness 리포지토리에서 직접 처리
 - 오탐 판정은 이벤트마다 `harness_verdicts`에 기록, 최신 행 사용
+
+## 오류 코드
+
+공통 형식과 추가 절차는 [아키텍처 문서](../architecture.md#오류-정의와-공통-예외-처리), 로그인·역할 오류는 [인증·인가 설계](../auth/decisions.md#공통-예외-처리) 기준. 정의 위치는 `app/domains/harness/errors.py`.
+
+| 코드 | HTTP | 발생 조건 |
+| --- | --- | --- |
+| `HARNESS_INVALID_REQUEST` | 422 | 입력 검증 실패. 입력값을 제외한 필드별 `detail` 포함 |
+| `HARNESS_EVENT_NOT_FOUND` | 404 | 신고할 차단 이벤트 없음 |
+| `HARNESS_EVENT_FORBIDDEN` | 403 | 본인의 차단 건이 아님 |
+| `HARNESS_ALREADY_REPORTED` | 409 | 이미 신고한 차단 건 |
+| `HARNESS_REPORT_NOT_FOUND` | 404 | 조회할 신고 없음 |
+| `HARNESS_REPORT_FORBIDDEN` | 403 | 본인의 신고가 아님 |
 
 ## 연동 규격 (초안, 백엔드·tutor 확인 필요)
 
@@ -106,4 +120,4 @@ async def resume_block_report(report_id: int, decision: str, reason: str) -> Rep
 ## 확인 필요
 
 - 트레이스 저장 도구: Figma Langfuse, ERD LangSmith, README OpenTelemetry
-- `harness_events`·`harness_verdicts` 쓰기를 harness가 직접 할지, 백엔드 리포지토리를 호출할지
+- `harness_verdicts` 쓰기를 harness가 직접 할지, 백엔드 리포지토리를 호출할지
