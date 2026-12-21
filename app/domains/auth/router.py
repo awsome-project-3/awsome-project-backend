@@ -1,8 +1,12 @@
 """HTTP endpoints for the auth domain."""
 
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_authenticated_account
@@ -11,7 +15,28 @@ from app.db.session import get_db
 from app.domains.auth import service
 from app.domains.auth.schemas import CurrentAccountResponse, LoginRequest, LoginResponse
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+class AuthRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as error:
+                # Missing fields can cause the validation error to contain the whole body.
+                detail = [
+                    {key: item[key] for key in ("type", "loc", "msg")}
+                    for item in error.errors()
+                ]
+                return JSONResponse(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    content={"detail": detail},
+                )
+
+        return handle
+
+
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
 
 
 @router.post("/login", responses={401: {"description": "로그인 실패"}})
