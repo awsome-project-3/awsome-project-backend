@@ -93,11 +93,11 @@ MCP(Model Context Protocol)는 AI 에이전트가 외부 기능을 호출하는 
 - 응시 상태는 질문마다 서버에서 다시 확인
 - 답변 실패 시 질문도 저장하지 않음
 
-### 학습 자료 검색 (규연 제안, 합의 필요)
+### 학습 자료 검색
 
-- `POST /api/internal/rag/search`를 `purpose: "LEARN"`, `top_k: 5`로 호출
-- 주소와 토큰은 환경 변수 `RAG_SEARCH_URL`, `INTERNAL_API_TOKEN` 사용. 주소가 없으면 검색 실패로 처리하고 AWS 공식 문서로 답변
-- 검색 API의 `400`, `403`, `404` 거부는 `TUTOR_INVALID_SCOPE`로 응답
+- 현재는 `RAG_SEARCH_URL`로 지정한 검색 API를 `INTERNAL_API_TOKEN`과 함께 호출. 주소가 없으면 검색 실패로 처리하고 AWS 공식 문서만 검색
+- RAG 검색 서비스(`SearchService`, `purpose="LEARN"`)가 병합되면 `materials.py`를 같은 서버의 파이썬 호출로 교체하고 환경 변수 2개 제거
+- 검색 범위 거부는 `TUTOR_INVALID_SCOPE`로 응답
 
 ### 문제 출제
 
