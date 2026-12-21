@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile,
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings
+from app.core.rag_config import Settings, get_settings
 from app.core.exceptions import AppException
 from app.db.session import get_db, get_session_factory
 from app.domains.rag import repository as repo

@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import Settings
+from app.core.rag_config import Settings
 from app.domains.rag import lambda_handler
 from app.domains.rag.models import ProcessingRun
 from app.domains.rag.pipeline.embedding import HashEmbedder

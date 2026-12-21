@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any, Protocol
 
-from app.core.config import Settings
+from app.core.rag_config import Settings
 
 
 class StorageError(RuntimeError):
