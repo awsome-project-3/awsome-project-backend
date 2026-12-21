@@ -1,8 +1,19 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.domains.auth.router import router as auth_router
+from app.api.dependencies import get_current_user
+from app.domains.auth.router import protected_router as auth_protected_router
+from app.domains.auth.router import router as auth_public_router
 from app.domains.harness.router import router as harness_router
 
+# 로그인 없이 호출 가능한 API. 추가 시 리뷰에서 공개 사유 확인
+public_router = APIRouter()
+public_router.include_router(auth_public_router)
+
+# 기본 등록 위치. 모든 API에 로그인 검사 적용, 역할 검사는 각 API에서 추가
+protected_router = APIRouter(dependencies=[Depends(get_current_user)])
+protected_router.include_router(auth_protected_router)
+protected_router.include_router(harness_router)
+
 api_router = APIRouter(prefix="/api")
-api_router.include_router(auth_router)
-api_router.include_router(harness_router)
+api_router.include_router(public_router)
+api_router.include_router(protected_router)
