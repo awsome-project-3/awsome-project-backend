@@ -12,7 +12,7 @@ INSTRUCTOR = 3
 @pytest.fixture
 def event(db, rules, config_version) -> HarnessEvent:
     event = HarnessEvent(
-        rule_id=rules["INJ-02"].id,
+        rule_id=rules["PROMPT-INJECTION"].id,
         config_version_id=config_version.id,
         message_id=1,
         user_id=STUDENT,

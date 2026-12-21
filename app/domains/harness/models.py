@@ -32,7 +32,7 @@ class HarnessRule(Base):
     description: Mapped[str] = mapped_column(String(255))
     stage: Mapped[str] = mapped_column(String(20))
     enabled: Mapped[bool] = mapped_column(server_default=true())
-    threshold: Mapped[dict | None] = mapped_column(JSON)
+    threshold: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

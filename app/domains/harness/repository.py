@@ -1,6 +1,6 @@
 """Database access for the harness domain."""
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.domains.harness.models import (
@@ -44,7 +44,7 @@ def add_event(db: Session, event: HarnessEvent) -> HarnessEvent:
 
 
 def get_rules(db: Session) -> dict[str, HarnessRule]:
-    return {rule.rule_code: rule for rule in db.scalars(select(HarnessRule))}
+    return {rule.rule_code: rule for rule in db.scalars(select(HarnessRule).order_by(HarnessRule.id))}
 
 
 def get_config_version_id(db: Session) -> int:
@@ -57,3 +57,7 @@ def get_config_version_id(db: Session) -> int:
 
 def get_model_setting(db: Session, feature: str) -> ModelSetting:
     return db.scalars(select(ModelSetting).where(ModelSetting.feature == feature)).one()
+
+
+def get_latest_version_no(db: Session) -> int:
+    return db.scalar(select(func.max(HarnessConfigVersion.version_no))) or 0

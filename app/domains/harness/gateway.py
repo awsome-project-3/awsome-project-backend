@@ -7,14 +7,6 @@ from sqlalchemy.orm import Session
 from app.domains.harness import guardrails, llm, repository
 from app.domains.harness.models import HarnessEvent, HarnessRule
 
-BLOCK_MESSAGES = {
-    "INJ-02": "AI의 동작 지시를 바꾸려는 요청으로 판단해 답변하지 않았습니다.",
-    "EXAM-01": "시험 중에는 문항의 정답이나 풀이를 알려드릴 수 없습니다.",
-    "SEC-03": "공격에 사용될 수 있는 내용이 포함되어 답변을 표시하지 않았습니다.",
-    "LIM-01": "사용량 한도를 초과했습니다. 질문을 나누거나 나중에 다시 시도해 주세요.",
-}
-
-
 @dataclass(frozen=True)
 class HarnessContext:
     user_id: int
@@ -46,12 +38,14 @@ async def guarded_completion(
     """
     rules = repository.get_rules(db)
     setting = repository.get_model_setting(db, feature)
-    limit_rule = rules["LIM-01"]
 
-    if limit_rule.enabled and context.daily_request_count > setting.learner_daily_limit:
-        return _block(db, limit_rule, context)
+    if (
+        rules["DAILY-LIMIT"].enabled
+        and context.daily_request_count > setting.learner_daily_limit
+    ):
+        return _block(db, rules["DAILY-LIMIT"], context)
 
-    if rules["PII-01"].enabled:
+    if rules["PII-MASK"].enabled:
         messages = [
             message
             if message["role"] == "system"
@@ -65,21 +59,27 @@ async def guarded_completion(
         ]
     question = messages[-1]["content"]
 
-    if rules["INJ-02"].enabled and guardrails.is_injection(question):
-        return _block(db, rules["INJ-02"], context)
+    injection_rule = rules["PROMPT-INJECTION"]
+    if injection_rule.enabled and guardrails.is_injection(
+        question,
+        injection_rule.threshold["block_phrases"],
+        injection_rule.threshold["allow_phrases"],
+    ):
+        return _block(db, injection_rule, context)
 
+    token_rule = rules["TOKEN-LIMIT"]
     max_tokens = None
-    if limit_rule.enabled:
+    if token_rule.enabled:
         # 상한은 질문과 답변 토큰의 합계
-        max_tokens = limit_rule.threshold["max_tokens"] - llm.count_tokens(
+        max_tokens = token_rule.threshold["max_tokens"] - llm.count_tokens(
             setting.primary_model, messages
         )
         if max_tokens <= 0:
-            return _block(db, limit_rule, context)
+            return _block(db, token_rule, context)
 
     completion = await llm.complete(setting, messages, max_tokens, context.request_id)
-    if limit_rule.enabled and completion.truncated:
-        return _block(db, limit_rule, context)
+    if token_rule.enabled and completion.truncated:
+        return _block(db, token_rule, context)
 
     violated = await _check_answer(db, rules, question, completion.content, context)
     if violated:
@@ -94,24 +94,32 @@ async def _check_answer(
     answer: str,
     context: HarnessContext,
 ) -> HarnessRule | None:
-    codes = [
-        code
-        for code in guardrails.ANSWER_CRITERIA
-        if rules[code].enabled and (code != "EXAM-01" or context.exam_session_id)
-    ]
-    if not codes:
+    # 답변 검사 규칙은 DB에 추가하면 배포 없이 적용
+    answer_rules = {
+        code: rule
+        for code, rule in rules.items()
+        if rule.stage == "POST_CALL"
+        and rule.enabled
+        and (context.exam_session_id or not rule.threshold["exam_only"])
+    }
+    if not answer_rules:
         return None
 
     verdict = await llm.complete(
         repository.get_model_setting(db, "JUDGE"),
-        guardrails.build_answer_check(codes, question, answer),
+        guardrails.build_answer_check(
+            {code: rule.threshold["criteria"] for code, rule in answer_rules.items()},
+            question,
+            answer,
+        ),
         max_tokens=20,
         request_id=context.request_id,
     )
-    for code in codes:
-        if code in verdict.content:
-            return rules[code]
-    if "NONE" not in verdict.content:
+    found = guardrails.parse_answer_check(verdict.content)
+    for code, rule in answer_rules.items():
+        if code in found:
+            return rule
+    if "NONE" not in found:
         raise llm.LlmError("답변 검사 결과를 해석할 수 없음")
     return None
 
@@ -134,7 +142,7 @@ def _block(db: Session, rule: HarnessRule, context: HarnessContext) -> GuardedRe
     db.commit()
     return GuardedResult(
         passed=False,
-        content=BLOCK_MESSAGES[rule.rule_code],
+        content=rule.threshold["block_message"],
         event_id=event.id,
         rule_code=rule.rule_code,
     )

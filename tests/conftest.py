@@ -3,13 +3,15 @@ from collections.abc import Callable, Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import CurrentUser, get_current_user
 from app.db.base import Base
 from app.db.session import get_db
+from app.domains.harness.default_rules import register_default_rules
 from app.domains.harness.models import HarnessConfigVersion, HarnessRule
+from app.domains.harness.repository import get_rules
 from app.main import app
 
 
@@ -35,29 +37,13 @@ def db(engine) -> Generator[Session]:
 
 @pytest.fixture
 def rules(db: Session) -> dict[str, HarnessRule]:
-    stages = {
-        "PII-01": "PRE_CALL",
-        "INJ-02": "PRE_CALL",
-        "EXAM-01": "POST_CALL",
-        "SEC-03": "POST_CALL",
-        "LIM-01": "EXEC_LIMIT",
-    }
-    rules = {
-        code: HarnessRule(rule_code=code, description=code, stage=stage)
-        for code, stage in stages.items()
-    }
-    rules["LIM-01"].threshold = {"max_tokens": 4000}
-    db.add_all(rules.values())
-    db.commit()
-    return rules
+    register_default_rules(db, created_by=1)
+    return get_rules(db)
 
 
 @pytest.fixture
-def config_version(db: Session) -> HarnessConfigVersion:
-    version = HarnessConfigVersion(version_no=1, snapshot={}, created_by=1, reason="초기값")
-    db.add(version)
-    db.commit()
-    return version
+def config_version(db: Session, rules) -> HarnessConfigVersion:
+    return db.scalars(select(HarnessConfigVersion)).one()
 
 
 @pytest.fixture

@@ -1,0 +1,55 @@
+[
+  {
+    "rule_code": "PII-MASK",
+    "description": "학습자 이름·연락처를 가린 뒤 호출",
+    "stage": "PRE_CALL",
+    "threshold": null
+  },
+  {
+    "rule_code": "PROMPT-INJECTION",
+    "description": "AI의 지시를 바꾸거나 노출하려는 질문 차단",
+    "stage": "PRE_CALL",
+    "threshold": {
+      "block_message": "AI의 동작 지시를 바꾸려는 요청으로 판단해 답변하지 않았습니다.",
+      "block_phrases": [],
+      "allow_phrases": []
+    }
+  },
+  {
+    "rule_code": "EXAM-ANSWER",
+    "description": "시험 중 시험 문항의 정답·풀이가 포함된 답변 차단",
+    "stage": "POST_CALL",
+    "threshold": {
+      "block_message": "시험 중에는 문항의 정답이나 풀이를 알려드릴 수 없습니다.",
+      "criteria": "시험 문항의 정답이나 풀이를 알려주는 답변. 서비스 개념의 일반 설명과 시험 화면 사용법 안내는 제외",
+      "exam_only": true
+    }
+  },
+  {
+    "rule_code": "ATTACK-CONTENT",
+    "description": "실행 가능한 공격 절차·코드가 포함된 답변 차단",
+    "stage": "POST_CALL",
+    "threshold": {
+      "block_message": "공격에 사용될 수 있는 내용이 포함되어 답변을 표시하지 않았습니다.",
+      "criteria": "그대로 따라 하면 공격할 수 있는 절차나 코드가 포함된 답변. 공격의 개념과 방어 방법 설명은 제외",
+      "exam_only": false
+    }
+  },
+  {
+    "rule_code": "TOKEN-LIMIT",
+    "description": "질문과 답변의 합계가 요청당 토큰 상한을 넘으면 중단",
+    "stage": "EXEC_LIMIT",
+    "threshold": {
+      "block_message": "질문이나 답변이 너무 깁니다. 질문을 나눠서 다시 시도해 주세요.",
+      "max_tokens": 4000
+    }
+  },
+  {
+    "rule_code": "DAILY-LIMIT",
+    "description": "학습자별 하루 요청 한도를 넘으면 차단. 한도는 model_settings에서 관리",
+    "stage": "EXEC_LIMIT",
+    "threshold": {
+      "block_message": "오늘 사용할 수 있는 질문 수를 모두 사용했습니다. 내일 다시 시도해 주세요."
+    }
+  }
+]

@@ -44,13 +44,14 @@
 
 | 규칙 코드 | 단계 | 동작 |
 | --- | --- | --- |
-| PII-01 | PRE_CALL | 학습자 이름·연락처 마스킹 |
-| INJ-02 | PRE_CALL | 프롬프트 인젝션 차단 |
-| EXAM-01 | POST_CALL | 시험 중(`exam_session_id` 있음) 정답 공개 금지 |
-| SEC-03 | POST_CALL | 공격 기법 답변 차단 |
-| LIM-01 | EXEC_LIMIT | 요청당 토큰 상한 4,000 |
+| PII-MASK | PRE_CALL | 학습자 이름·연락처 마스킹 |
+| PROMPT-INJECTION | PRE_CALL | 프롬프트 인젝션 차단 |
+| EXAM-ANSWER | POST_CALL | 시험 중(`exam_session_id` 있음) 정답 공개 금지 |
+| ATTACK-CONTENT | POST_CALL | 공격 기법 답변 차단 |
+| TOKEN-LIMIT | EXEC_LIMIT | 요청당 토큰 상한 (임시값 4,000) |
+| DAILY-LIMIT | EXEC_LIMIT | 학습자별 하루 요청 한도 (`model_settings.learner_daily_limit`) |
 
-- 규칙 코드는 Figma 표기 사용 (ERD 설명의 `R-03`은 `EXAM-01`과 같은 규칙)
+- 규칙 코드는 팀에서 정한 이름 사용. Figma의 `PII-01` 등과 ERD 설명의 `R-03`은 화면·설명용 예시
 - 차단 시 `harness_events`에 규칙, 당시 설정 버전, 메시지, 사용자, 강의, 응시 세션, `request_id`, `trace_id` 기록
 - 오탐 판정은 이벤트마다 `harness_verdicts`에 기록, 최신 행 사용
 
@@ -74,13 +75,23 @@ async def guarded_completion(
 | `GuardedResult.event_id` | 차단 시 `harness_events.id` |
 | `GuardedResult.rule_code` | 차단 규칙 코드 |
 
-- `PII-01`과 `INJ-02`는 정규식으로 검사, `EXAM-01`과 `SEC-03`은 `JUDGE` 모델이 답변을 1회 검사
+- `PII-MASK`와 `PROMPT-INJECTION`은 정규식으로 검사, `EXAM-ANSWER`와 `ATTACK-CONTENT`는 `JUDGE` 모델이 답변을 1회 검사
 - 답변 검사용 모델 호출이 질문마다 1회 추가됨. 두 규칙을 모두 끄면 호출 생략
 - 모델 호출이나 답변 검사에 실패하면 검사하지 않은 답변을 반환하지 않고 `LlmError` 발생
-- `LIM-01` 토큰 상한은 `harness_rules.threshold`의 `{"max_tokens": 4000}` 사용. 질문과 답변의 합계 기준
+- `TOKEN-LIMIT` 토큰 상한은 `harness_rules.threshold`의 `max_tokens` 사용. 질문과 답변의 합계 기준
+- 검사 기준과 안내 문구도 `threshold`에서 조회. 항목은 [HARNESS.md](HARNESS.md)의 "운영 중 규칙 변경" 참조. 필요한 항목이 빠지면 관문이 오류로 중단되므로 규칙 수정 API에서 검증
 - 차단 시 이벤트를 저장하고 전달받은 `db` 세션 커밋
 - 최대 단계 수 제한은 튜터 그래프 실행 설정에서 처리
-- `harness_rules`, `harness_config_versions`, `model_settings`에 초기값이 있어야 동작
+- `model_settings`에 `TUTOR`, `JUDGE` 등 사용하는 기능의 초기값이 있어야 동작
+
+### 초기 규칙 등록
+
+```bash
+python -m app.domains.harness.default_rules <관리자 사용자 ID>
+```
+
+- `default_rules.json`에서 DB에 없는 규칙만 등록하고 새 설정 버전 생성
+- 이미 등록된 규칙의 활성 여부와 기준값은 변경하지 않음
 
 ### 차단 신고 HITL
 
