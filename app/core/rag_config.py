@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     rag_chunk_overlap_tokens: int = 50
     rag_chunk_min_section_tokens: int = 50
 
+    # 학습하기 본문 원본 폴더(content/README.md). 비우면 저장소의 content/를 쓴다
+    content_root: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:
