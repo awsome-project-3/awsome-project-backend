@@ -48,7 +48,7 @@
 | PROMPT-INJECTION | PRE_CALL | 프롬프트 인젝션 차단 |
 | EXAM-ANSWER | POST_CALL | 시험 중(`exam_session_id` 있음) 정답 공개 금지 |
 | ATTACK-CONTENT | POST_CALL | 공격 기법 답변 차단 |
-| TOKEN-LIMIT | EXEC_LIMIT | 요청당 토큰 상한 (임시값 4,000) |
+| TOKEN-LIMIT | EXEC_LIMIT | 요청당 토큰 상한 (8,000) |
 | DAILY-LIMIT | EXEC_LIMIT | 학습자별 하루 요청 한도 (`model_settings.learner_daily_limit`) |
 
 - 규칙 코드는 팀에서 정한 이름 사용. Figma의 `PII-01` 등과 ERD 설명의 `R-03`은 화면·설명용 예시

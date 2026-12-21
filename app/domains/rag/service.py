@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import Settings
+from app.core.rag_config import Settings
 from app.core.exceptions import AppException
 from app.domains.rag import repository as repo
 from app.domains.rag.errors import RagErrorCode

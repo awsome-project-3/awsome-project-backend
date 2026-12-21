@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import Settings, get_settings
+from app.core.rag_config import Settings, get_settings
 from app.domains.rag import router as rag_router
 from app.domains.rag.pipeline.embedding import HashEmbedder
 from app.domains.rag.pipeline.html_doc import clean_html

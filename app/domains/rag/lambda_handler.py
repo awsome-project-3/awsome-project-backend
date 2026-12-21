@@ -12,7 +12,7 @@ import logging
 from typing import Any
 from urllib.parse import unquote_plus
 
-from app.core.config import get_settings
+from app.core.rag_config import get_settings
 from app.db.session import get_session_factory
 from app.domains.rag.pipeline.embedding import build_embedder
 from app.domains.rag.pipeline.storage import build_storage

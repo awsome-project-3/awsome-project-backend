@@ -1,68 +1,16 @@
 import asyncio
 import logging
 
-import litellm
 import pytest
 from sqlalchemy import select
 
 from app.domains.harness import guardrails
 from app.domains.harness.gateway import HarnessContext, guarded_completion
 from app.domains.harness.llm import LlmError
-from app.domains.harness.models import HarnessEvent, HarnessRule, ModelSetting
+from app.domains.harness.models import HarnessEvent, HarnessRule
 
 STUDENT = 1
 EXAM = "00000000-0000-0000-0000-000000000001"
-
-
-class FakeModel:
-    """tutor는 답변, judge는 답변 검사 결과. 예외를 넣으면 호출 실패."""
-
-    def __init__(self) -> None:
-        self.replies = {"tutor": "S3는 객체 스토리지입니다.", "judge": "NONE"}
-        self.finish_reason = "stop"
-        self.calls: list[dict] = []
-
-    async def acompletion(self, **kwargs):
-        self.calls.append(kwargs)
-        reply = self.replies[kwargs["model"]]
-        if isinstance(reply, Exception):
-            raise reply
-        return litellm.ModelResponse(
-            choices=[
-                {
-                    "message": {"role": "assistant", "content": reply},
-                    "finish_reason": self.finish_reason,
-                }
-            ],
-            usage=litellm.Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
-        )
-
-    def models(self) -> list[str]:
-        return [call["model"] for call in self.calls]
-
-
-@pytest.fixture
-def model(monkeypatch) -> FakeModel:
-    fake = FakeModel()
-    monkeypatch.setattr(litellm, "acompletion", fake.acompletion)
-    return fake
-
-
-@pytest.fixture
-def settings(db) -> dict[str, ModelSetting]:
-    settings = {
-        feature: ModelSetting(
-            feature=feature,
-            primary_model=primary_model,
-            learner_daily_limit=50,
-            daily_budget_usd=10,
-            updated_by=1,
-        )
-        for feature, primary_model in (("TUTOR", "tutor"), ("JUDGE", "judge"))
-    }
-    db.add_all(settings.values())
-    db.commit()
-    return settings
 
 
 @pytest.fixture
@@ -223,7 +171,7 @@ def test_daily_limit(ask, model):
 
 def test_token_limit(ask, model, rules, db):
     ask("질문")
-    assert 0 < model.calls[0]["max_tokens"] < 4000
+    assert 0 < model.calls[0]["max_tokens"] < 8000
 
     model.finish_reason = "length"
     assert ask("답변이 상한에 걸리는 질문").rule_code == "TOKEN-LIMIT"
