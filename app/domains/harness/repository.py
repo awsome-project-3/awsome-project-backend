@@ -1,5 +1,7 @@
 """Database access for the harness domain."""
 
+from datetime import timedelta
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -9,6 +11,7 @@ from app.domains.harness.models import (
     HarnessConfigVersion,
     HarnessEvent,
     HarnessRule,
+    HarnessRuleChange,
     ModelSetting,
 )
 
@@ -61,3 +64,38 @@ def get_model_setting(db: Session, feature: str) -> ModelSetting:
 
 def get_latest_version_no(db: Session) -> int:
     return db.scalar(select(func.max(HarnessConfigVersion.version_no))) or 0
+
+
+def lock_rules(db: Session) -> None:
+    """규칙 변경을 한 번에 하나씩 처리. 조회만 하는 관문은 기다리지 않음."""
+    db.execute(select(HarnessRule.id).order_by(HarnessRule.id).with_for_update())
+
+
+def get_recent_counts(db: Session) -> dict[int, tuple[int, int]]:
+    """규칙별 최근 30일 차단 건수와 그중 오탐으로 확정된 건수."""
+    rows = db.execute(
+        select(
+            HarnessEvent.rule_id,
+            func.count(HarnessEvent.id.distinct()),
+            func.count(HarnessEvent.id.distinct()).filter(
+                GuardrailDecision.decision == "CONFIRM_FALSE_POSITIVE"
+            ),
+        )
+        .outerjoin(BlockReport, BlockReport.event_id == HarnessEvent.id)
+        .outerjoin(GuardrailDecision, GuardrailDecision.report_id == BlockReport.id)
+        .where(HarnessEvent.occurred_at >= func.now() - timedelta(days=30))
+        .group_by(HarnessEvent.rule_id)
+    )
+    return {rule_id: (blocked, false_positive) for rule_id, blocked, false_positive in rows}
+
+
+def get_rule_changes(db: Session, rule_id: int) -> list[tuple[HarnessRuleChange, int]]:
+    return db.execute(
+        select(HarnessRuleChange, HarnessConfigVersion.version_no)
+        .join(
+            HarnessConfigVersion,
+            HarnessConfigVersion.id == HarnessRuleChange.config_version_id,
+        )
+        .where(HarnessRuleChange.rule_id == rule_id)
+        .order_by(HarnessRuleChange.id.desc())
+    ).all()
