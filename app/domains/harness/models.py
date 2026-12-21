@@ -51,6 +51,23 @@ class HarnessConfigVersion(Base):
     )
 
 
+class HarnessRuleChange(Base):
+    __tablename__ = "harness_rule_changes"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    rule_id: Mapped[int] = mapped_column(ForeignKey("harness_rules.id"))
+    config_version_id: Mapped[int] = mapped_column(
+        ForeignKey("harness_config_versions.id")
+    )
+    before_value: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    after_value: Mapped[dict] = mapped_column(JSON)
+    changed_by: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(500))
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class ModelSetting(Base):
     __tablename__ = "model_settings"
 

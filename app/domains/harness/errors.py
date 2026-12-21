@@ -13,3 +13,6 @@ class HarnessErrorCode(ErrorCode):
     HARNESS_ALREADY_REPORTED = (409, "이미 신고한 차단 건입니다.")
     HARNESS_REPORT_NOT_FOUND = (404, "신고를 찾을 수 없습니다.")
     HARNESS_REPORT_FORBIDDEN = (403, "본인의 신고만 조회할 수 있습니다.")
+    HARNESS_RULE_NOT_FOUND = (404, "하네스 규칙을 찾을 수 없습니다.")
+    HARNESS_RULE_CODE_EXISTS = (409, "이미 있는 규칙 코드입니다.")
+    HARNESS_RULE_INVALID_THRESHOLD = (422, "이 규칙에 사용할 수 없는 기준값입니다.")
