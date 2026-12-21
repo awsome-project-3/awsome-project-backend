@@ -1,0 +1,12 @@
+
+fastapi
+uvicorn
+pydantic
+
+sqlalchemy
+psycopg[binary]
+pgvector
+
+langgraph
+litellm
+boto3
