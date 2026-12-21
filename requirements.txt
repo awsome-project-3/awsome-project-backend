@@ -10,3 +10,5 @@ pgvector
 langgraph
 litellm
 boto3
+mcp>=2
+awslabs.aws-documentation-mcp-server
