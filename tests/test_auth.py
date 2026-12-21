@@ -3,9 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 import pytest
+from pydantic import ValidationError
 
 from app.domains.auth.models import Role, User
-from app.domains.auth.service import password_hasher
+from app.domains.auth.schemas import AccountRegistration
+from app.domains.auth.service import password_hasher, register_account
 from app.domains.harness.models import HarnessEvent
 
 LOGIN_URL = "/api/auth/login"
@@ -73,6 +75,50 @@ def test_login_validation_does_not_echo_password(client):
 
     assert response.status_code == 422
     assert PASSWORD not in response.text
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "Short1!",
+        "A1!" * 43,
+        "12345678901234!",
+        "LettersAndSymbol!",
+        "LettersAndNumber1",
+    ],
+)
+def test_account_registration_rejects_passwords_outside_policy(password):
+    with pytest.raises(ValidationError) as error:
+        AccountRegistration(
+            login_id="new-student", display_name="수강생", role="STUDENT", password=password
+        )
+    assert error.value.errors(include_input=False)[0]["loc"] == ("password",)
+    assert password not in str(error.value)
+
+
+def test_registration_hashes_valid_password_and_preserves_spaces(client, db, account):
+    password = " New Example #42 "
+    registration = AccountRegistration(
+        login_id="  NEW-STUDENT  ", display_name="새 수강생", role="STUDENT", password=password
+    )
+    user_id = register_account(db, registration)
+    db.commit()
+
+    saved_user = db.get(User, user_id)
+    assert saved_user.login_id == "new-student"
+    assert saved_user.password_hash.startswith("$argon2id$")
+    assert password not in saved_user.password_hash
+    assert login(client, login_id="new-student", password=password).status_code == 200
+    assert login(client, login_id="new-student", password=password.strip()).status_code == 401
+
+
+@pytest.mark.parametrize("password", ["", "a" * 1025])
+def test_login_rejects_out_of_bounds_password_length(client, password):
+    response = login(client, password=password)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "password"]
+    assert "input" not in response.json()["detail"][0]
 
 
 def test_me_rejects_missing_expired_and_invalid_tokens(client, account):

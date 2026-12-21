@@ -15,6 +15,7 @@ from app.db.session import get_db
 from app.domains.auth import service
 from app.domains.auth.schemas import CurrentAccountResponse, LoginRequest, LoginResponse
 
+
 class AuthRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
@@ -43,13 +44,7 @@ router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
 def login(
     payload: LoginRequest, response: Response, db: Annotated[Session, Depends(get_db)]
 ) -> LoginResponse:
-    password = payload.password.get_secret_value()
-    if not 1 <= len(password) <= 1024:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "비밀번호는 1~1024자여야 합니다."
-        )
-
-    token = service.login(db, payload.login_id.lower(), password)
+    token = service.login(db, payload.login_id, payload.password.get_secret_value())
     if token is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,

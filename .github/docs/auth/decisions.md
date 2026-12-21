@@ -20,9 +20,15 @@
 
 ## 계층과 권한 판단
 
-- `auth/router.py`에서 HTTP 요청·응답을 처리한다. `auth/service.py`에서 비밀번호 확인, 토큰 발급·검증, 계정 활성 여부를 다룬다. `auth/repository.py`에서 사용자와 역할을 조회한다.
+- `auth/router.py`에서 HTTP 요청·응답을 처리한다. `auth/schemas.py`의 Pydantic 모델에서 입력을 검증한다. `auth/service.py`에서 계정 등록, 비밀번호 확인, 토큰 발급·검증, 계정 활성 여부를 다룬다. `auth/repository.py`에서 사용자와 역할을 조회하고 사용자 레코드를 저장한다.
 - `app/api/dependencies.py`의 `get_current_user`가 보호 API의 공통 인증 진입점이다. `HTTPBearer`로 토큰을 받고 PyJWT로 서명과 `sub`, `iat`, `exp`, `iss`, `aud`를 검증한다. 토큰의 `sub`는 문자열 형태의 사용자 ID다. 비밀번호는 `pwdlib[argon2]`로 검증한다.
 - 보호 요청마다 DB에서 현재 계정 상태와 역할을 조회한다. 비활성화와 역할 변경은 다음 요청부터 적용된다. `require_student`로 역할을 확인하고, 차단 신고의 소유권은 하네스 서비스에서 검사한다. `ADMIN`과 `INSTRUCTOR`는 학생 전용 API 접근 권한을 상속하지 않는다. 강의 담당자나 수강 여부처럼 리소스에 따라 달라지는 권한은 각 도메인에서 검사한다.
+
+## 비밀번호 검증과 저장
+
+- 새 계정의 비밀번호는 15~128자이며, 영문 대·소문자 중 하나, 숫자, ASCII 특수문자를 각각 한 자 이상 포함해야 한다. Pydantic의 `Field`로 길이를 확인하고 `AfterValidator`로 문자 구성을 검사한다.
+- 계정 등록 시 서버가 입력한 비밀번호를 솔트가 포함된 Argon2id 해시로 저장한다. 로그인 시 클라이언트는 HTTPS로 비밀번호를 전달하고, 서버는 DB의 해시를 읽어 `pwdlib`의 검증 함수에 입력값과 함께 전달한다.
+- 문자 구성 규칙은 새 비밀번호를 정할 때 적용한다. 로그인은 기존 비밀번호와의 호환을 위해 1~1024자 입력을 그대로 검증한다. 비밀번호의 앞뒤 공백은 제거하지 않는다. 로그인 입력 검증 오류의 HTTP 상태는 422다.
 
 ## 스키마와 적용
 
@@ -35,16 +41,18 @@
 ```python
 from getpass import getpass
 
-from sqlalchemy import select
-
 from app.db.session import get_session_factory
-from app.domains.auth.models import Role, User
-from app.domains.auth.service import password_hasher
+from app.domains.auth.schemas import AccountRegistration
+from app.domains.auth.service import register_account
+
+registration = AccountRegistration(
+    login_id="student01",
+    display_name="학습자",
+    role="STUDENT",
+    password=getpass("Password: "),
+)
 
 with get_session_factory()() as db:
-    role_id = db.scalar(select(Role.id).where(Role.code == "STUDENT"))
-    password_hash = password_hasher.hash(getpass("Password: "))
-    db.add(User(role_id=role_id, login_id="student01",
-                display_name="학습자", password_hash=password_hash))
+    register_account(db, registration)
     db.commit()
 ```

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_access_token_subject, issue_access_token
 from app.domains.auth import repository
+from app.domains.auth.schemas import AccountRegistration
 
 password_hasher = PasswordHash.recommended()
 _DUMMY_PASSWORD_HASH = password_hasher.hash("unused login fallback")
@@ -20,8 +21,23 @@ class AuthenticatedAccount:
     role: str
 
 
+def register_account(db: Session, registration: AccountRegistration) -> int:
+    role_id = repository.get_role_id(db, registration.role)
+    if role_id is None:
+        raise ValueError(f"등록되지 않은 역할입니다. {registration.role}")
+
+    user = repository.add_user(
+        db,
+        role_id=role_id,
+        login_id=registration.login_id.lower(),
+        display_name=registration.display_name,
+        password_hash=password_hasher.hash(registration.password.get_secret_value()),
+    )
+    return user.id
+
+
 def login(db: Session, login_id: str, password: str) -> str | None:
-    user = repository.get_user_by_login_id(db, login_id)
+    user = repository.get_user_by_login_id(db, login_id.lower())
     password_hash = user.password_hash if user else _DUMMY_PASSWORD_HASH
     verified = password_hasher.verify(password, password_hash)
     if not verified or user is None or user.status != "ACTIVE":
