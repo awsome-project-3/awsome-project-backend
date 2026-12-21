@@ -42,5 +42,9 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
+data/rag/upload/
+.local-storage/
+reports/
 jaewoo-tasks/
 Claude outputs/
+ky/

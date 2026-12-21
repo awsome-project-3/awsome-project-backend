@@ -3,7 +3,7 @@ from collections.abc import Callable, Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import CurrentUser, get_current_user
@@ -19,6 +19,8 @@ from app.main import app
 def engine():
     # 테이블을 지우므로 개발용 DATABASE_URL이 아닌 전용 변수 사용
     engine = create_engine(os.environ["TEST_DATABASE_URL"])
+    with engine.begin() as conn:  # RAG chunk_embeddings의 vector 타입에 필요
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     yield engine
