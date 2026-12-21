@@ -5,9 +5,10 @@ from dataclasses import dataclass
 from pwdlib import PasswordHash
 from sqlalchemy.orm import Session
 
-from app.core.security import get_access_token_subject, issue_access_token
+from app.core.security import AccessToken, decode_access_token, issue_access_token
 from app.domains.auth import repository
 from app.domains.auth.schemas import AccountRegistration
+from app.domains.auth.settings import AuthSecurity
 
 password_hasher = PasswordHash.recommended()
 _DUMMY_PASSWORD_HASH = password_hasher.hash("unused login fallback")
@@ -19,6 +20,13 @@ class AuthenticatedAccount:
     login_id: str
     display_name: str
     role: str
+    token: AccessToken
+
+
+class LoginThrottled(Exception):
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(retry_after)
+        self.retry_after = retry_after
 
 
 def register_account(db: Session, registration: AccountRegistration) -> int:
@@ -36,21 +44,34 @@ def register_account(db: Session, registration: AccountRegistration) -> int:
     return user.id
 
 
-def login(db: Session, login_id: str, password: str) -> str | None:
-    user = repository.get_user_by_login_id(db, login_id.lower())
+def login(
+    db: Session, security: AuthSecurity, *, client_ip: str, login_id: str, password: str
+) -> str | None:
+    normalized_id = login_id.lower()
+    retry_after = security.store.login_retry_after(client_ip, normalized_id)
+    if retry_after:
+        raise LoginThrottled(retry_after)
+
+    user = repository.get_user_by_login_id(db, normalized_id)
     password_hash = user.password_hash if user else _DUMMY_PASSWORD_HASH
     verified = password_hasher.verify(password, password_hash)
     if not verified or user is None or user.status != "ACTIVE":
         return None
-    return issue_access_token(user.id)
+    return issue_access_token(user.id, security.signing_key)
 
 
-def authenticate(db: Session, token: str) -> AuthenticatedAccount | None:
-    user_id = get_access_token_subject(token)
-    if user_id is None:
+def authenticate(
+    db: Session, token: str, security: AuthSecurity
+) -> AuthenticatedAccount | None:
+    access_token = decode_access_token(token, security.signing_key)
+    if access_token is None or security.store.is_revoked(access_token.token_id):
         return None
-    account = repository.get_active_user_with_role(db, user_id)
+    account = repository.get_active_user_with_role(db, access_token.user_id)
     if account is None:
         return None
     user, role = account
-    return AuthenticatedAccount(user.id, user.login_id, user.display_name, role)
+    return AuthenticatedAccount(user.id, user.login_id, user.display_name, role, access_token)
+
+
+def logout(account: AuthenticatedAccount, security: AuthSecurity) -> None:
+    security.store.revoke(account.token.token_id, account.token.expires_at)

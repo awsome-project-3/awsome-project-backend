@@ -75,15 +75,6 @@ async def guarded_completion(
 
 ### 차단 신고 HITL
 
-AI 튜터에 보낸 질문이 하네스 규칙에 걸려 차단되면, 수강생은 해당 차단이 오탐이라고 판단한 이유를 적어 강사 검토를 요청할 수 있다. 신고 대상은 튜터 요청에서 기록된 하네스 이벤트다. 로그인은 신고 요청이 그 질문을 보낸 수강생의 것인지 확인하는 데 사용한다. [인증·인가 설계](../auth/decisions.md)
-
-| API | 요청과 권한 | 결과 |
-| --- | --- | --- |
-| `POST /api/block-reports` | 수강생이 본인의 하네스 차단 이벤트 ID(`event_id`)와 사유(`reason`) 제출 | `201` 신고 생성, `409` 중복 신고 |
-| `GET /api/block-reports/{report_id}` | 수강생이 본인이 제출한 신고 조회 | `200` 신고 상태와 처리 결과 |
-
-두 API는 Bearer 인증이 필요하다. 인증 실패는 `401`, 역할 또는 소유권 불일치는 `403`, 이벤트 또는 신고가 없으면 `404`, 요청 형식 오류는 `422`를 반환한다. 강사의 역할은 들어온 신고의 차단 유지·오탐 확정 여부를 검토하는 것이다.
-
 ```python
 async def start_block_report(report_id: int, request_id: str) -> ReportStatus: ...
 async def resume_block_report(report_id: int, decision: str, reason: str) -> ReportStatus: ...

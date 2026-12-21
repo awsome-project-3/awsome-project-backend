@@ -5,8 +5,10 @@ import jwt
 import pytest
 from pydantic import ValidationError
 
+from app.domains.auth import settings
 from app.domains.auth.models import Role, User
 from app.domains.auth.schemas import AccountRegistration
+from app.domains.auth.security_store import LocalSecurityStore
 from app.domains.auth.service import password_hasher, register_account
 from app.domains.harness.models import HarnessEvent
 
@@ -17,7 +19,10 @@ PASSWORD = "example test password"
 
 @pytest.fixture
 def account(db, monkeypatch):
+    monkeypatch.setenv("AUTH_ENVIRONMENT", "development")
+    monkeypatch.delenv("AUTH_REDIS_URL", raising=False)
     monkeypatch.setenv("AUTH_JWT_SECRET", "test-only-key-for-auth-integration-tests")
+    monkeypatch.setattr(settings, "_local_security_store", LocalSecurityStore())
     role = Role(code="STUDENT", name="수강생")
     db.add(role)
     db.flush()

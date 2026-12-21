@@ -13,6 +13,6 @@ boto3
 mcp>=2
 awslabs.aws-documentation-mcp-server
 
-alembic
 PyJWT
 pwdlib[argon2]
+redis

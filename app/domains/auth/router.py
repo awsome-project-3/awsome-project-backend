@@ -9,11 +9,13 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_authenticated_account
+from app.api.dependencies import auth_unavailable, get_auth_security, get_authenticated_account
 from app.core.security import ACCESS_TOKEN_SECONDS
 from app.db.session import get_db
 from app.domains.auth import service
 from app.domains.auth.schemas import CurrentAccountResponse, LoginRequest, LoginResponse
+from app.domains.auth.security_store import SecurityStoreUnavailable
+from app.domains.auth.settings import AuthSecurity
 
 
 class AuthRoute(APIRoute):
@@ -40,11 +42,40 @@ class AuthRoute(APIRoute):
 router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
 
 
-@router.post("/login", responses={401: {"description": "로그인 실패"}})
+@router.post(
+    "/login",
+    responses={
+        400: {"description": "운영 환경에서 HTTPS 필요"},
+        401: {"description": "로그인 실패"},
+        429: {"description": "로그인 시도 한도 초과"},
+        503: {"description": "인증 서비스 사용 불가"},
+    },
+)
 def login(
-    payload: LoginRequest, response: Response, db: Annotated[Session, Depends(get_db)]
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
 ) -> LoginResponse:
-    token = service.login(db, payload.login_id, payload.password.get_secret_value())
+    security = get_auth_security(request)
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        token = service.login(
+            db,
+            security,
+            client_ip=client_ip,
+            login_id=payload.login_id,
+            password=payload.password.get_secret_value(),
+        )
+    except service.LoginThrottled as error:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.",
+            headers={"Retry-After": str(error.retry_after), "Cache-Control": "no-store"},
+        ) from None
+    except SecurityStoreUnavailable:
+        raise auth_unavailable() from None
+
     if token is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -55,7 +86,14 @@ def login(
     return LoginResponse(access_token=token, expires_in=ACCESS_TOKEN_SECONDS)
 
 
-@router.get("/me", responses={401: {"description": "인증 실패"}})
+_PROTECTED_AUTH_ERRORS = {
+    400: {"description": "운영 환경에서 HTTPS 필요"},
+    401: {"description": "인증 실패"},
+    503: {"description": "인증 서비스 사용 불가"},
+}
+
+
+@router.get("/me", responses=_PROTECTED_AUTH_ERRORS)
 def get_me(
     account: Annotated[service.AuthenticatedAccount, Depends(get_authenticated_account)],
     response: Response,
@@ -67,3 +105,15 @@ def get_me(
         display_name=account.display_name,
         role=account.role,
     )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, responses=_PROTECTED_AUTH_ERRORS)
+def logout(
+    account: Annotated[service.AuthenticatedAccount, Depends(get_authenticated_account)],
+    security: Annotated[AuthSecurity, Depends(get_auth_security)],
+) -> Response:
+    try:
+        service.logout(account, security)
+    except SecurityStoreUnavailable:
+        raise auth_unavailable() from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "no-store"})
