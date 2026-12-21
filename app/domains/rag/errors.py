@@ -12,7 +12,6 @@ from app.core.exceptions import ErrorCode
 @unique
 class RagErrorCode(ErrorCode):
     # 인증: 공통 인증(get_current_user) 연동 전 임시 코드
-    RAG_AUTH_NOT_CONFIGURED = (401, "관리자 인증이 아직 연동되지 않았습니다.")
 
     # 문서 등록 입력
     RAG_INVALID_DOCUMENT_TYPE = (400, "문서 유형을 확인하세요.")

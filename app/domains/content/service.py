@@ -3,7 +3,7 @@
 - 단원·섹션 구조와 이름은 DB(chapters, sections)가 기준이다.
 - 본문은 content/<강의 코드 소문자>/chapter-N/*.md 원본을 읽는다. RAG에 적재하는 것과 같은 파일이다.
 - DB 섹션과 본문 파일은 task(단원 번호.섹션 순서)로 연결한다.
-- 학생은 수강 등록한 강의, 관리자는 모든 강의를 볼 수 있다. 강사는 학습하기를 이용할 수 없다.
+- 역할 검사(학생만)는 라우터의 require_student가 한다. 여기서는 수강 등록을 확인한다.
 """
 
 import logging
@@ -62,12 +62,8 @@ class ContentService:
         course = self._db.get_course(course_id)
         if course is None:
             raise AppException(ContentErrorCode.CONTENT_COURSE_NOT_FOUND)
-        allowed = (
-            user.role == "ADMIN"
-            or (user.role == "STUDENT" and self._db.is_enrolled(user.id, course_id))
-        )
-        if not allowed:
-            raise AppException(ContentErrorCode.CONTENT_ACCESS_DENIED)
+        if not self._db.is_enrolled(user.id, course_id):
+            raise AppException(ContentErrorCode.CONTENT_NOT_ENROLLED)
         return course
 
     def _sections(self, course: CourseRow) -> dict[str, Section]:

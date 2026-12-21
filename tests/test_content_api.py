@@ -86,7 +86,7 @@ def test_section_content_splits_pages_and_numbers_figures(client: TestClient) ->
 
 
 def test_first_and_last_sections_have_no_neighbor(client: TestClient) -> None:
-    _as(ADMIN, "ADMIN")
+    _as(STUDENT, "STUDENT")
     assert client.get(f"/api/sections/{_section_id('1.1')}/content").json()["prev_section_id"] is None
     assert client.get(f"/api/sections/{_section_id('4.4')}/content").json()["next_section_id"] is None
 
@@ -96,8 +96,8 @@ def test_first_and_last_sections_have_no_neighbor(client: TestClient) -> None:
     [
         (STUDENT, "STUDENT", 200),
         (OTHER_STUDENT, "STUDENT", 403),
-        (INSTRUCTOR, "INSTRUCTOR", 403),  # 강사는 학습하기를 이용할 수 없다
-        (ADMIN, "ADMIN", 200),
+        (INSTRUCTOR, "INSTRUCTOR", 403),  # 강사는 학습하기를 이용할 수 없다(역할 검사)
+        (ADMIN, "ADMIN", 403),  # 관리자도 학습하기를 이용할 수 없다(역할 검사)
     ],
 )
 def test_access_by_role(client: TestClient, user_id: int, role: str, status: int) -> None:
@@ -106,7 +106,8 @@ def test_access_by_role(client: TestClient, user_id: int, role: str, status: int
         res = client.get(path)
         assert res.status_code == status
         if status == 403:
-            assert res.json()["code"] == "CONTENT_ACCESS_DENIED"
+            expected = "CONTENT_NOT_ENROLLED" if role == "STUDENT" else "AUTH_STUDENT_REQUIRED"
+            assert res.json()["code"] == expected
 
 
 @pytest.mark.parametrize(
@@ -118,14 +119,14 @@ def test_access_by_role(client: TestClient, user_id: int, role: str, status: int
     ],
 )
 def test_not_found(client: TestClient, path: str, code: str) -> None:
-    _as(ADMIN, "ADMIN")
+    _as(STUDENT, "STUDENT")
     res = client.get(path)
     assert res.status_code == 404
     assert res.json()["code"] == code
 
 
 def test_course_without_content_folder_marks_sections_not_ready(client: TestClient) -> None:
-    _as(ADMIN, "ADMIN")
+    _as(STUDENT, "STUDENT")
     section = client.get("/api/courses/2/chapters").json()["chapters"][0]["sections"][0]
     assert section["has_content"] is False and section["page_titles"] == []
 

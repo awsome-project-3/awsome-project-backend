@@ -332,7 +332,8 @@ flowchart LR
     Protected --> AuthMe["auth.protected_router<br/>GET /auth/me<br/>POST /auth/logout<br/>역할 무관"]
     Protected --> Harness["harness.router<br/>/block-reports<br/>API별 require_student"]
     Protected --> Tutor["tutor.router<br/>/tutor-conversations<br/>API별 require_student"]
-    Protected --> Rag["rag.admin_router<br/>/admin/documents<br/>/admin/document-versions<br/>API별 get_admin_user_id · 연동 예정"]
+    Protected --> Content["content.router<br/>/courses/{id}/chapters<br/>/sections/{id}/content<br/>API별 require_student"]
+    Protected --> Rag["rag.admin_router<br/>/admin/documents<br/>/admin/document-versions<br/>API별 require_admin"]
     Protected -.-> Admin["admin.router · 예정<br/>prefix /admin<br/>라우터 단위 require_admin"]
     Protected -.-> Course["course.router · 예정<br/>prefix /courses<br/>API별 require_student · require_instructor"]
 
@@ -344,7 +345,7 @@ flowchart LR
     class Api root
     class Public,Login open
     class Protected guard
-    class AuthMe,Harness,Tutor,Rag domain
+    class AuthMe,Harness,Tutor,Content,Rag domain
     class Admin,Course planned
 ```
 
@@ -362,7 +363,8 @@ public_router.include_router(xxx_router)         # 예외. 공개 사유 리뷰 
 | `auth.protected_router` | 인증 | 필수 | 역할 무관. 내 정보 조회·로그아웃 |
 | `harness.router` | 하네스 | 필수 | API별 `require_student` |
 | `tutor.router` | 튜터 | 필수 | API별 `require_student` |
-| `rag.admin_router` | RAG | 필수 | API별 `get_admin_user_id`. `require_admin` 연동 전까지 로그인 사용자 요청도 `401 / RAG_AUTH_NOT_CONFIGURED` |
+| `content.router` | 학습하기 본문 | 필수 | API별 `require_student`. 서비스에서 수강 등록 확인 |
+| `rag.admin_router` | RAG | 필수 | API별 `get_admin_user_id`(내부에서 `require_admin`) |
 
 - `admin.router`(예정)와 `rag.admin_router`는 같은 `/admin` prefix 사용. 관리자 도메인 API 추가 시 `/admin/documents`, `/admin/document-versions`와 겹치지 않는 경로 지정
 
@@ -561,8 +563,7 @@ flowchart TD
     Role -->|role 불일치| WrongRole["403 · AUTH_*_REQUIRED"]
     Role -->|role 일치 또는 역할 무관 API| Domain{"3 · 도메인 전용 의존성<br/>예 · RAG get_admin_user_id"}
 
-    Domain -->|없음·연동 완료·대체함| Handler["라우터 함수 실행<br/>user.id = 대체한 사용자 ID"]
-    Domain -->|미연동 상태에서 대체 안 함| DomainError["도메인 오류<br/>예 · 401 RAG_AUTH_NOT_CONFIGURED"]
+    Domain -->|없음·내부에서 require_* 사용| Handler["라우터 함수 실행<br/>user.id = 대체한 사용자 ID"]
 
     classDef request fill:#E0F2FE,stroke:#0369A1,color:#0C4A6E
     classDef check fill:#F3E8FF,stroke:#7E22CE,color:#3B0764
@@ -573,7 +574,7 @@ flowchart TD
     class Login,Role check
     class Domain business
     class Handler success
-    class NoLogin,WrongRole,DomainError failure
+    class NoLogin,WrongRole failure
 ```
 
 | 대체한 의존성 | 결과 | 이유 |
@@ -581,7 +582,6 @@ flowchart TD
 | 없음 | `401 / AUTH_REQUIRED` | 토큰 없는 요청을 `protected_router`가 차단 |
 | `get_current_user` | 로그인·역할 검사 통과 | 역할 검사가 대체한 사용자의 `role` 사용 |
 | 도메인 전용 의존성만 (예 · `get_admin_user_id`) | `401 / AUTH_REQUIRED` | 도메인 의존성보다 앞선 `get_current_user`에서 차단 |
-| `get_current_user` + 도메인 전용 의존성 | 통과 | 미연동 도메인 의존성도 테스트 값으로 대체 |
 
 #### pytest
 
@@ -623,16 +623,14 @@ def test_anonymous_request_is_rejected(client):
 | 다른 사용자의 리소스 접근 확인 | 리소스를 만든 사용자와 다른 ID로 `login` 호출 후 403 확인 |
 | 비로그인 동작 확인 | `login` 호출 없이 요청 |
 | `client` fixture를 쓰지 않는 테스트 | `app.dependency_overrides[get_current_user] = lambda: CurrentUser(id, role)` 직접 설정, 테스트 종료 시 `app.dependency_overrides.clear()` |
-| 도메인 전용 인증 의존성이 있는 API | `get_current_user`와 해당 의존성을 함께 대체 |
+| 도메인 전용 인증 의존성이 있는 API | `get_current_user`만 대체. 도메인 의존성(예 · `get_admin_user_id`)은 내부에서 `require_*`를 거쳐 대체한 사용자로 동작 |
 
 ```python
-# client fixture 없이 직접 설정하는 예시 — 도메인 전용 의존성까지 대체
+# client fixture 없이 직접 설정하는 예시 — RAG 관리자 API
 from app.api.dependencies import CurrentUser, get_current_user
-from app.domains.rag import router as rag_router
 from app.main import app
 
 app.dependency_overrides[get_current_user] = lambda: CurrentUser(admin_id, "ADMIN")
-app.dependency_overrides[rag_router.get_admin_user_id] = lambda: admin_id
 try:
     ...  # TestClient(app)로 요청
 finally:

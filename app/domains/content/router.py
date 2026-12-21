@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import CurrentUser, get_current_user
+from app.api.dependencies import CurrentUser, require_student
 from app.core.rag_config import get_settings
 from app.db.session import get_db
 from app.domains.content.repository import CurriculumRepository
@@ -22,7 +22,7 @@ def get_content_service(db: Annotated[Session, Depends(get_db)]) -> ContentServi
 
 
 Service = Annotated[ContentService, Depends(get_content_service)]
-User = Annotated[CurrentUser, Depends(get_current_user)]
+User = Annotated[CurrentUser, Depends(require_student)]  # 강사·관리자는 403 AUTH_STUDENT_REQUIRED
 
 
 @router.get("/courses/{course_id}/chapters", response_model=CourseChaptersOut)

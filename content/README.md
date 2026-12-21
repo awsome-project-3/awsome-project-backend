@@ -115,12 +115,14 @@ python -m app.domains.rag.cli verify --manifest data/rag/upload/content/manifest
 
 - 단원·섹션 이름과 순서는 DB(`chapters`, `sections`)가 기준이다. 본문 파일은 `task`(단원 번호.섹션 순서)로 연결한다.
 - `pages[].markdown`은 `##` 줄을 뺀 본문이다. 그림은 ```` ```mermaid ```` 블록 그대로 들어 있고, 번호와 캡션은 `figures[]`에 있다.
-- 접근: 학생은 수강 등록한 강의, 관리자는 모든 강의. 강사는 담당 강의여도 거부한다. 로그인 필요(Bearer).
+- 접근: `protected_router`에 등록되어 로그인이 필요하다(Bearer). 역할은 `require_student`로 학생만 허용하고, 수강 등록한 강의만 볼 수 있다. 강사·관리자는 거부한다.
 
 | 코드 | HTTP | 상황 |
 | --- | --- | --- |
 | `CONTENT_COURSE_NOT_FOUND` | 404 | 없는 강의 |
 | `CONTENT_SECTION_NOT_FOUND` | 404 | 없는 섹션 |
 | `CONTENT_NOT_READY` | 404 | DB에 섹션은 있지만 본문 파일이 없음 |
-| `CONTENT_ACCESS_DENIED` | 403 | 수강 등록하지 않은 학생, 강사 |
+| `CONTENT_NOT_ENROLLED` | 403 | 수강 등록하지 않은 강의를 조회한 학생 |
+| `AUTH_STUDENT_REQUIRED` | 403 | 강사·관리자(공통 역할 검사) |
+| `AUTH_REQUIRED` | 401 | 로그인하지 않은 요청(공통 로그인 검사) |
 | `CONTENT_UNAVAILABLE` | 500 | 원본 파일이 형식 규칙을 어김(배포 전 `build-content`·테스트로 막는다) |

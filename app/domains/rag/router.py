@@ -7,8 +7,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile,
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.rag_config import Settings, get_settings
+from app.api.dependencies import CurrentUser, require_admin
 from app.core.exceptions import AppException
+from app.core.rag_config import Settings, get_settings
 from app.db.session import get_db, get_session_factory
 from app.domains.rag import repository as repo
 from app.domains.rag.errors import RagErrorCode
@@ -27,14 +28,12 @@ from app.domains.rag.service import DocumentInput, IngestionService
 admin_router = APIRouter(prefix="/admin", tags=["rag-admin"])
 
 
-def get_admin_user_id() -> int:
-    """관리자 인증 연동 지점. 반환값은 인증된 ADMIN 사용자의 users.id다.
+def get_admin_user_id(user: Annotated[CurrentUser, Depends(require_admin)]) -> int:
+    """공통 역할 검사(require_admin)를 통과한 ADMIN의 users.id. 자료 등록자(created_by)로 기록한다.
 
-    [연동 필요] 인증과 역할 검사는 공통 인증 담당(한지연)이 구현한다. 연동 전에는 모든 요청을
-    401로 거부해 관리자 API가 인증 없이 열리지 않게 한다. 공통 인증이 생기면 이 함수 본문만
-    공통 의존성(ADMIN 역할 검사) 호출로 바꾼다. 테스트는 app.dependency_overrides로 주입한다.
+    로그인하지 않으면 401 AUTH_REQUIRED, ADMIN이 아니면 403 AUTH_ADMIN_REQUIRED다.
     """
-    raise AppException(RagErrorCode.RAG_AUTH_NOT_CONFIGURED)
+    return user.id
 
 
 AdminId = Annotated[int, Depends(get_admin_user_id)]
