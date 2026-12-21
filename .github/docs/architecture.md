@@ -14,6 +14,7 @@ awsome-project-backend/
 │   │   ├── router.py
 │   │   └── dependencies.py
 │   ├── core/
+│   │   └── exceptions.py
 │   ├── db/
 │   └── domains/
 │       ├── auth/
@@ -69,6 +70,80 @@ awsome-project-backend/
 | `repository.py` | DB 조회·저장과 쿼리 구성 |
 | `models.py` | ORM 모델과 DB 테이블 매핑 |
 | `schemas.py` | API 요청·응답 필드 정의 |
+| `errors.py` | 담당 도메인의 오류 코드·HTTP 상태·메시지 정의 |
+
+## 오류 정의와 공통 예외 처리
+
+공통 예외 처리의 기준 문서. 기능 구현 시 이 절과 담당 도메인의 `decisions.md`를 함께 확인.
+
+### 배치와 의존성
+
+```text
+app/
+├── core/
+│   └── exceptions.py        # ErrorCode 기반, AppException, 공통 응답 핸들러
+├── domains/
+│   └── <domain>/
+│       ├── errors.py        # 도메인별 오류 코드·HTTP 상태·메시지
+│       └── service.py       # 업무 규칙과 예외 발생 조건
+└── main.py                  # 공통 핸들러 1회 등록
+```
+
+| 위치 | 책임과 사용 규칙 |
+| --- | --- |
+| `core/exceptions.py` | 공통 예외와 HTTP 응답 변환 관리. 도메인 오류 목록은 각 도메인의 `errors.py`에 정의 |
+| `domains/<domain>/errors.py` | 담당 팀원이 오류 코드·HTTP 상태·기본 메시지 추가. 공통 `ErrorCode` 상속 |
+| `domains/<domain>/service.py` | 업무 조건 판단 후 `AppException` 발생. 인증·권한 의존성에서도 사용 가능 |
+| `domains/<domain>/router.py` | HTTP 입력·성공 응답 처리. 오류 문구와 상태는 해당 도메인의 오류 정의 참조 |
+| `app/main.py` | `AppException` 공통 핸들러 등록 |
+
+의존성 방향 — 도메인의 `errors.py` → `core/exceptions.py`. 공통 예외 모듈에서 각 도메인의 오류를 import하는 등록 목록 구성은 생략.
+
+### 도메인 오류 추가 절차
+
+1. 담당 도메인의 `errors.py`에서 `ErrorCode`를 상속한 Enum 정의. 예시 `AuthErrorCode`.
+2. `@unique` 적용 후 `<DOMAIN>_<SITUATION>` 이름과 `(HTTP 상태, 기본 메시지)` 등록. 같은 Enum 안에서 동일한 상태·메시지 조합은 하나의 코드로 관리. 도메인 접두사로 도메인 간 이름 충돌 방지.
+3. 서비스·의존성의 실패 조건에서 `AppException(도메인오류코드)` 발생. 요청마다 달라지는 헤더는 `headers` 인자로 전달.
+4. 도메인 `decisions.md`에 코드·HTTP 상태·발생 조건 기록. API 테스트에서 상태·코드·메시지와 필요한 헤더 확인.
+
+```python
+# app/domains/auth/errors.py
+from enum import unique
+
+from app.core.exceptions import ErrorCode
+
+
+@unique
+class AuthErrorCode(ErrorCode):
+    AUTH_FAILED = (401, "아이디 또는 비밀번호를 확인하세요.")
+```
+
+```python
+# 서비스·의존성
+from app.core.exceptions import AppException
+from app.domains.auth.errors import AuthErrorCode
+
+raise AppException(
+    AuthErrorCode.AUTH_FAILED,
+    headers={"WWW-Authenticate": "Bearer"},
+)
+```
+
+### 응답 계약과 적용 범위
+
+| 항목 | 규칙 |
+| --- | --- |
+| 공통 응답 | `{"code": "AUTH_FAILED", "message": "아이디 또는 비밀번호를 확인하세요."}` |
+| 코드 | Enum 항목의 이름 사용. 클라이언트 분기에 사용되므로 변경 시 API 계약 검토 |
+| HTTP 상태 | 오류 코드에 정의된 `status_code` 사용 |
+| 헤더 | 예외에 전달된 `WWW-Authenticate`, `Retry-After` 등 보존 |
+| 입력 검증 | 도메인별 검증 예외 처리에서 오류 코드와 입력값을 제외한 필드 정보 제공. 현재 인증의 `422`는 `AUTH_INVALID_REQUEST`와 `detail` 사용. 다른 도메인은 라우터의 `route_class=validation_route(도메인오류코드)`로 같은 형식 적용 |
+| 적용 경계 | 현재 인증과 하네스에 적용. 다른 도메인의 기존 `HTTPException`과 검증 응답은 담당자와 API 계약 확인 후 전환 |
+| 추가 작업 | 새 도메인의 오류 추가 시 공통 핸들러 등록·분기 수정 없이 사용 |
+
+인증 오류 목록과 사용 사례는 [인증·인가 설계](auth/decisions.md#공통-예외-처리) 참조.
+
+## 요청 처리와 도메인 연동
 
 ### 예시 — 학습 과정 목록 조회
 

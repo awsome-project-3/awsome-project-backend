@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
 from sqlalchemy import func, select, true
 
 from app.core.config import Settings, get_settings
@@ -278,6 +279,9 @@ def cmd_chunks(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # app/db/session.py는 os.environ의 DATABASE_URL만 읽는다. 로컬 실행 편의를 위해 .env를 환경 변수로 올린다.
+    # 이미 설정된 환경 변수(배포 환경 주입값)는 덮어쓰지 않으며, .env가 없으면 아무 일도 하지 않는다.
+    load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser(prog="python -m app.domains.rag.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("seed-dev", help="로컬 전용 커리큘럼과 개발용 사용자 생성")

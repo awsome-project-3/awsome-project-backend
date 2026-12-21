@@ -1,0 +1,98 @@
+# 튜터(에이전트) 도메인 설계 결정
+
+담당 최재우. LangGraph 플랫폼 에이전트의 그래프·노드·HITL 담당.
+
+## 책임 경계
+
+기준: **LangGraph 그래프와 튜터·문제 풀이·이의신청 API는 tutor, DB 스키마·공통 권한·화면·MCP 서버는 백엔드.**
+
+| 구분 | tutor (최재우) | 백엔드 (한지연) | RAG (김규연) |
+| --- | --- | --- | --- |
+| 튜터 질의응답 | 그래프, 노드, 프롬프트, 체크포인터, 대화·메시지 API | 학습하기 화면 | 청크 검색 함수 |
+| 문제 출제 (객관식) | 출제 노드 (근거 청크로 문제·선택지 4개 생성), 출제·풀이·채점 API | AI가 질문하기 화면 | 출제 근거 청크 |
+| 이의신청 | AI 재검토 노드, `interrupt()`·재개, 승인 시 정정 도구 1회 호출, 이의신청·강사 결정·문항 정정 API | 강사 승인함과 관리자 정정 화면, 성적 정정 MCP 도구 | - |
+| 내가 설명해 보기 | 빠진 개념 판정 노드 | 화면, 약점 단원 표시 | 근거 청크 |
+| MCP 도구 | AWS 공식 문서 검색 연결, 그래프에서 도구 호출 | 학습 이력 조회·성적 정정 MCP 서버 | - |
+
+- 그래프는 HTTP 요청을 직접 받지 않음. API 서비스 계층이 아래 진입 함수를 호출
+- 단원·진도 API(#2)는 `learning` 도메인에 배치
+- 그래프의 LLM 호출은 모두 [harness](../harness/decisions.md)의 관문 함수 경유. LiteLLM 직접 호출 금지
+- 테이블 정의·마이그레이션은 백엔드 담당. 그래프는 MCP 도구 또는 담당 도메인의 공개 서비스로 데이터 접근
+
+## 담당 작업
+
+| 작업 번호 | 작업 | 요구사항 |
+| --- | --- | --- |
+| T-33 | 공개 MCP 연결 (AWS Documentation MCP) | A-3 |
+| T-34 | LangGraph 그래프 골격 + PostgreSQL 체크포인터 | A-1, A-5 |
+| T-35 | 출제 노드 (객관식, 근거 청크와 함께 저장) | 3장(4) |
+| T-36 | 이의신청 HITL: 재평가 → `interrupt()` → 승인 시에만 정정 도구 1회 | A-4 |
+| T-39 | "내가 설명해 보기" 노드 (빠진 개념 + 근거, 약점 단원 반영) | A-1 |
+| T-62 | 파드 교체 후 HITL 재개 검증 (이의신청, 차단 신고) | A-5 |
+
+## 결정 사항
+
+- 문제 형식은 **객관식 4지선다** (ERD 확정본 기준). 채점은 정답 선택지 비교라 LLM 불필요, 답안 제출 API에서 처리
+- 이의신청 흐름: 학생 신청 → AI 재검토 → **강사**가 검토·승인 → **관리자**가 승인 내역을 확인하고 저장된 문항의 정답·해설 정정
+- `thread_id`는 `tutor_threads.id`(uuid)와 동일. 이의신청·차단 신고 HITL은 각 행의 `hitl_thread_id` 사용
+- 체크포인터는 PostgreSQL (파드 재시작 후 같은 `thread_id`로 재개)
+- 근거 청크가 없거나 유사도 기준 미달이면 "자료에서 찾지 못했다"로 응답
+- 튜터 검색 범위는 완료 단원 + 현재 단원
+- 임베딩은 Bedrock `amazon.titan-embed-text-v2:0`, 1024차원, 정규화 사용, 코사인 유사도. 학습 자료 저장과 질문 검색에 같은 값 사용
+
+## MCP 도구
+
+MCP(Model Context Protocol)는 AI 에이전트가 외부 기능을 호출하는 표준 방식. 튜터 그래프에서 사용하는 도구는 3개.
+
+| 도구 | 하는 일 | 사용 시점 | 서버 담당 |
+| --- | --- | --- | --- |
+| AWS 공식 문서 검색 (AWS Documentation MCP) | AWS 공식 문서를 검색해 제목·주소·요약 반환 | 학습 자료 외에 공식 문서 근거가 필요할 때 | AWS 공개 서버, 연결은 최재우 (T-33) |
+| 학습 이력 조회 | 학생의 완료 단원, 풀이 결과 조회 | 튜터 검색 범위와 약점 단원 확인 | 한지연 (T-31) |
+| 성적 정정 | 이의신청 신청자의 풀이 결과 수정 | 강사가 이의신청을 승인했을 때 1회 | 한지연 (T-32) |
+
+- AWS 공식 문서 검색은 `search_aws_docs(query, limit)`로 호출. AWS 계정과 키 불필요
+- MCP 서버는 API 서버 안에서 하위 프로세스로 실행. 배포 환경에서 외부 HTTPS 통신 필요
+- 검색어가 AWS로 전송되므로 개인정보 마스킹 후 호출
+- 검색 실패 시 `AwsDocsError` 발생. 튜터는 학습 자료 근거만으로 답변 계속
+
+## 연동 규격 (초안, 백엔드 확인 필요)
+
+### 튜터 질의응답
+
+```python
+async def run_tutor(
+    thread_id: UUID, user_id: int, course_id: int, question: str,
+    exam_session_id: UUID | None, request_id: str,
+) -> TutorResult: ...
+```
+
+| `TutorResult` 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `answer` | `str` | 답변 본문 (차단 시 안내 문구) |
+| `harness_result` | `str` | `PASSED`, `BLOCKED` |
+| `citations` | `list[Citation]` | `chunk_id`, `rank_no`, `score` |
+| `harness_event_id` | `int \| None` | 차단 시 이벤트 ID (신고 버튼에 사용) |
+| `trace_id` | `str` | 트레이스 ID |
+
+### 문제 출제
+
+```python
+async def generate_questions(chapter_id: int, count: int, request_id: str) -> list[GeneratedQuestion]: ...
+```
+
+`GeneratedQuestion`: `stem`, `explanation`, `options`(4개, `label`·`body`·`is_correct`), `source_chunk_ids`, `generated_model`. 저장은 출제 API에서 처리.
+
+### 이의신청 HITL
+
+```python
+async def start_appeal(appeal_id: int, request_id: str) -> AppealStatus: ...
+async def resume_appeal(appeal_id: int, decision: str, reason: str, corrected_answer: str | None) -> AppealStatus: ...
+```
+
+- `start_appeal`: AI 재검토 의견 기록 후 `interrupt()`, 상태 `WAITING_INSTRUCTOR`
+- `resume_appeal`: 강사 결정으로 재개. `APPROVE`면 성적 정정 MCP 도구를 신청 ID로 1회 호출한 뒤 상태 `WAITING_ADMIN_FIX`, `REJECT`면 도구 호출 없이 상태 `REJECTED`
+- 관리자의 문항 정정은 그래프 밖 문항 정정 API에서 처리. `ai_question_revisions`에 이력을 남기고 상태 `RESOLVED`
+
+## 확인 필요
+
+- 성적 정정 MCP 도구의 정정 범위: 신청자의 풀이 결과(`practice_answers`)만 정정하고 문항은 관리자가 정정하는 안
