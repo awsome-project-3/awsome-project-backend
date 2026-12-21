@@ -41,7 +41,7 @@
     "stage": "EXEC_LIMIT",
     "threshold": {
       "block_message": "질문이나 답변이 너무 깁니다. 질문을 나눠서 다시 시도해 주세요.",
-      "max_tokens": 4000
+      "max_tokens": 8000
     }
   },
   {
