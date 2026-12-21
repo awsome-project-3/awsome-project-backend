@@ -78,3 +78,19 @@ def require_student(
     if user.role != "STUDENT":
         raise AppException(AuthErrorCode.AUTH_STUDENT_REQUIRED)
     return user
+
+
+def require_instructor(
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> CurrentUser:
+    if user.role != "INSTRUCTOR":
+        raise AppException(AuthErrorCode.AUTH_INSTRUCTOR_REQUIRED)
+    return user
+
+
+def require_admin(
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> CurrentUser:
+    if user.role != "ADMIN":
+        raise AppException(AuthErrorCode.AUTH_ADMIN_REQUIRED)
+    return user
