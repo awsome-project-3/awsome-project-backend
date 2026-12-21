@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import CurrentUser, get_current_user, require_student
+from app.api.dependencies import CurrentUser, require_admin, require_student
 from app.core.exceptions import validation_route
 from app.db.session import get_db
 from app.domains.harness import service
@@ -28,7 +28,7 @@ report_router = APIRouter(
 
 Db = Annotated[Session, Depends(get_db)]
 Student = Annotated[CurrentUser, Depends(require_student)]
-LoginUser = Annotated[CurrentUser, Depends(get_current_user)]
+Admin = Annotated[CurrentUser, Depends(require_admin)]
 
 
 @report_router.post(
@@ -65,12 +65,11 @@ def get_block_report(report_id: int, user: Student, db: Db) -> BlockReportRespon
     return service.get_block_report(db, user.id, report_id)
 
 
-# 관리자 역할은 공통 권한 확인에서 처리. 적용 전에는 배포 금지
 rule_router = APIRouter(
     prefix="/harness-rules",
     tags=["하네스 규칙"],
     route_class=validation_route(HarnessErrorCode.HARNESS_INVALID_REQUEST),
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_admin)],
     responses={
         400: {"description": "운영 환경에서 HTTPS 필요"},
         401: {"description": "로그인하지 않음"},
@@ -92,7 +91,7 @@ def list_rules(db: Db) -> list[HarnessRuleListItem]:
     responses={409: {"description": "이미 있는 규칙 코드"}},
 )
 def create_rule(
-    payload: HarnessRuleCreate, user: LoginUser, db: Db
+    payload: HarnessRuleCreate, user: Admin, db: Db
 ) -> HarnessRuleResponse:
     return service.create_rule(db, user.id, payload)
 
@@ -103,7 +102,7 @@ def create_rule(
     responses={404: {"description": "규칙 없음"}},
 )
 def update_rule(
-    rule_id: int, payload: HarnessRuleUpdate, user: LoginUser, db: Db
+    rule_id: int, payload: HarnessRuleUpdate, user: Admin, db: Db
 ) -> HarnessRuleResponse:
     return service.update_rule(db, user.id, rule_id, payload)
 

@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.domains.auth.errors import AuthErrorCode
 from app.domains.harness import repository, service
 from app.domains.harness.default_rules import register_default_rules
 from app.domains.harness.errors import HarnessErrorCode
@@ -227,6 +228,19 @@ def test_login_is_required(client):
         client.get(f"{URL}/1/changes"),
     ]
     assert [response.status_code for response in responses] == [401] * 4
+
+
+@pytest.mark.parametrize("role", ["STUDENT", "INSTRUCTOR"])
+def test_only_admin_is_allowed(client, login, role):
+    login(ADMIN, role)
+    responses = [
+        client.get(URL),
+        client.post(URL, json=NEW_RULE),
+        client.patch(f"{URL}/1", json={"enabled": False, "reason": "사유"}),
+        client.get(f"{URL}/1/changes"),
+    ]
+    for response in responses:
+        assert_error(response, AuthErrorCode.AUTH_ADMIN_REQUIRED)
 
 
 def test_simultaneous_updates_get_separate_versions(engine):
