@@ -2,6 +2,7 @@
 fastapi
 uvicorn
 pydantic
+email-validator
 
 sqlalchemy
 psycopg[binary]
@@ -12,3 +13,7 @@ litellm
 boto3
 mcp>=2
 awslabs.aws-documentation-mcp-server
+
+PyJWT
+pwdlib[argon2]
+redis
