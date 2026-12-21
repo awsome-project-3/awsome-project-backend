@@ -3,12 +3,15 @@ from collections.abc import Callable, Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import CurrentUser, get_current_user
 from app.db.base import Base
 from app.db.session import get_db
+from app.domains.harness.default_rules import register_default_rules
+from app.domains.harness.models import HarnessConfigVersion, HarnessRule
+from app.domains.harness.repository import get_rules
 from app.main import app
 
 
@@ -30,6 +33,17 @@ def db(engine) -> Generator[Session]:
         with Session(connection, join_transaction_mode="create_savepoint") as session:
             yield session
         transaction.rollback()
+
+
+@pytest.fixture
+def rules(db: Session) -> dict[str, HarnessRule]:
+    register_default_rules(db, created_by=1)
+    return get_rules(db)
+
+
+@pytest.fixture
+def config_version(db: Session, rules) -> HarnessConfigVersion:
+    return db.scalars(select(HarnessConfigVersion)).one()
 
 
 @pytest.fixture

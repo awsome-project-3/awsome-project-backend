@@ -137,8 +137,8 @@ raise AppException(
 | 코드 | Enum 항목의 이름 사용. 클라이언트 분기에 사용되므로 변경 시 API 계약 검토 |
 | HTTP 상태 | 오류 코드에 정의된 `status_code` 사용 |
 | 헤더 | 예외에 전달된 `WWW-Authenticate`, `Retry-After` 등 보존 |
-| 입력 검증 | 도메인별 검증 예외 처리에서 오류 코드와 입력값을 제외한 필드 정보 제공. 현재 인증의 `422`는 `AUTH_INVALID_REQUEST`와 `detail` 사용 |
-| 적용 경계 | 현재 인증에 적용. 다른 도메인의 기존 `HTTPException`과 검증 응답은 담당자와 API 계약 확인 후 전환 |
+| 입력 검증 | 도메인별 검증 예외 처리에서 오류 코드와 입력값을 제외한 필드 정보 제공. 현재 인증의 `422`는 `AUTH_INVALID_REQUEST`와 `detail` 사용. 다른 도메인은 라우터의 `route_class=validation_route(도메인오류코드)`로 같은 형식 적용 |
+| 적용 경계 | 현재 인증과 하네스에 적용. 다른 도메인의 기존 `HTTPException`과 검증 응답은 담당자와 API 계약 확인 후 전환 |
 | 추가 작업 | 새 도메인의 오류 추가 시 공통 핸들러 등록·분기 수정 없이 사용 |
 
 인증 오류 목록과 사용 사례는 [인증·인가 설계](auth/decisions.md#공통-예외-처리) 참조.

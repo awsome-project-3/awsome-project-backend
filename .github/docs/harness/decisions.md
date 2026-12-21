@@ -44,15 +44,30 @@
 
 | 규칙 코드 | 단계 | 동작 |
 | --- | --- | --- |
-| PII-01 | PRE_CALL | 학습자 이름·연락처 마스킹 |
-| INJ-02 | PRE_CALL | 프롬프트 인젝션 차단 |
-| EXAM-01 | POST_CALL | 시험 중(`exam_session_id` 있음) 정답 공개 금지 |
-| SEC-03 | POST_CALL | 공격 기법 답변 차단 |
-| LIM-01 | EXEC_LIMIT | 요청당 토큰 상한 4,000 |
+| PII-MASK | PRE_CALL | 전화번호·이메일 마스킹. 실명은 저장하지 않고 닉네임은 일반 단어와 겹칠 수 있어 제외 |
+| PROMPT-INJECTION | PRE_CALL | 프롬프트 인젝션 차단 |
+| EXAM-ANSWER | POST_CALL | 시험 중(`exam_session_id` 있음) 정답 공개 금지 |
+| ATTACK-CONTENT | POST_CALL | 공격 기법 답변 차단 |
+| TOKEN-LIMIT | EXEC_LIMIT | 요청당 토큰 상한 (임시값 4,000) |
+| DAILY-LIMIT | EXEC_LIMIT | 학습자별 하루 요청 한도 (`model_settings.learner_daily_limit`) |
 
-- 규칙 코드는 Figma 표기 사용 (ERD 설명의 `R-03`은 `EXAM-01`과 같은 규칙)
+- 규칙 코드는 팀에서 정한 이름 사용. Figma의 `PII-01` 등과 ERD 설명의 `R-03`은 화면·설명용 예시
 - 차단 시 `harness_events`에 규칙, 당시 설정 버전, 메시지, 사용자, 강의, 응시 세션, `request_id`, `trace_id` 기록
+- `harness_events` 저장은 harness 리포지토리에서 직접 처리
 - 오탐 판정은 이벤트마다 `harness_verdicts`에 기록, 최신 행 사용
+
+## 오류 코드
+
+공통 형식과 추가 절차는 [아키텍처 문서](../architecture.md#오류-정의와-공통-예외-처리), 로그인·역할 오류는 [인증·인가 설계](../auth/decisions.md#공통-예외-처리) 기준. 정의 위치는 `app/domains/harness/errors.py`.
+
+| 코드 | HTTP | 발생 조건 |
+| --- | --- | --- |
+| `HARNESS_INVALID_REQUEST` | 422 | 입력 검증 실패. 입력값을 제외한 필드별 `detail` 포함 |
+| `HARNESS_EVENT_NOT_FOUND` | 404 | 신고할 차단 이벤트 없음 |
+| `HARNESS_EVENT_FORBIDDEN` | 403 | 본인의 차단 건이 아님 |
+| `HARNESS_ALREADY_REPORTED` | 409 | 이미 신고한 차단 건 |
+| `HARNESS_REPORT_NOT_FOUND` | 404 | 조회할 신고 없음 |
+| `HARNESS_REPORT_FORBIDDEN` | 403 | 본인의 신고가 아님 |
 
 ## 연동 규격 (초안, 백엔드·tutor 확인 필요)
 
@@ -60,18 +75,37 @@
 
 ```python
 async def guarded_completion(
-    feature: str, messages: list[dict], context: HarnessContext,
+    db: Session, feature: str, messages: list[dict], context: HarnessContext,
 ) -> GuardedResult: ...
 ```
 
 | 인자·필드 | 설명 |
 | --- | --- |
 | `feature` | `TUTOR`, `GRADING`, `JUDGE` (`model_settings.feature`) |
-| `HarnessContext` | `user_id`, `course_id`, `exam_session_id`, `message_id`, `request_id`, `trace_id` |
+| `messages` | 마지막 항목은 학습자의 질문. 차단된 이전 질문은 제외하고 전달 |
+| `HarnessContext` | `user_id`, `course_id`, `message_id`, `request_id`, `daily_request_count`(이번 질문을 포함한 오늘 질문 수), `exam_session_id`, `trace_id` |
 | `GuardedResult.passed` | 통과 여부 |
 | `GuardedResult.content` | 통과 시 응답, 차단 시 안내 문구 |
 | `GuardedResult.event_id` | 차단 시 `harness_events.id` |
 | `GuardedResult.rule_code` | 차단 규칙 코드 |
+
+- `PII-MASK`와 `PROMPT-INJECTION`은 정규식으로 검사, `EXAM-ANSWER`와 `ATTACK-CONTENT`는 `JUDGE` 모델이 답변을 1회 검사
+- 답변 검사용 모델 호출이 질문마다 1회 추가됨. 두 규칙을 모두 끄면 호출 생략
+- 모델 호출이나 답변 검사에 실패하면 검사하지 않은 답변을 반환하지 않고 `LlmError` 발생
+- `TOKEN-LIMIT` 토큰 상한은 `harness_rules.threshold`의 `max_tokens` 사용. 질문과 답변의 합계 기준
+- 검사 기준과 안내 문구도 `threshold`에서 조회. 항목은 [HARNESS.md](HARNESS.md)의 "운영 중 규칙 변경" 참조. 필요한 항목이 빠지면 관문이 오류로 중단되므로 규칙 수정 API에서 검증
+- 차단 시 이벤트를 저장하고 전달받은 `db` 세션 커밋
+- 최대 단계 수 제한은 튜터 그래프 실행 설정에서 처리
+- `model_settings`에 `TUTOR`, `JUDGE` 등 사용하는 기능의 초기값이 있어야 동작
+
+### 초기 규칙 등록
+
+```bash
+python -m app.domains.harness.default_rules <관리자 사용자 ID>
+```
+
+- `default_rules.json`에서 DB에 없는 규칙만 등록하고 새 설정 버전 생성
+- 이미 등록된 규칙의 활성 여부와 기준값은 변경하지 않음
 
 ### 차단 신고 HITL
 
@@ -86,4 +120,4 @@ async def resume_block_report(report_id: int, decision: str, reason: str) -> Rep
 ## 확인 필요
 
 - 트레이스 저장 도구: Figma Langfuse, ERD LangSmith, README OpenTelemetry
-- `harness_events`·`harness_verdicts` 쓰기를 harness가 직접 할지, 백엔드 리포지토리를 호출할지
+- `harness_verdicts` 쓰기를 harness가 직접 할지, 백엔드 리포지토리를 호출할지

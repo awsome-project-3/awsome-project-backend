@@ -180,10 +180,12 @@ def test_me_rejects_missing_expired_and_invalid_tokens(client, account):
         assert response.headers["WWW-Authenticate"] == "Bearer"
 
 
-def test_block_reports_use_database_role_and_owner(client, db, account):
+def test_block_reports_use_database_role_and_owner(
+    client, db, account, rules, config_version
+):
     event = HarnessEvent(
-        rule_id=1,
-        config_version_id=1,
+        rule_id=rules["PII-MASK"].id,
+        config_version_id=config_version.id,
         message_id=1,
         user_id=account.id,
         course_id=1,
