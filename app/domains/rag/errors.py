@@ -11,8 +11,6 @@ from app.core.exceptions import ErrorCode
 
 @unique
 class RagErrorCode(ErrorCode):
-    # 인증: 공통 인증(get_current_user) 연동 전 임시 코드
-
     # 문서 등록 입력
     RAG_INVALID_DOCUMENT_TYPE = (400, "문서 유형을 확인하세요.")
     RAG_INVALID_SOURCE_TYPE = (400, "출처 유형을 확인하세요.")

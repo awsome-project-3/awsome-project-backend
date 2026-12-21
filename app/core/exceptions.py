@@ -63,3 +63,24 @@ def validation_route(error: ErrorCode) -> type[APIRoute]:
             return handle
 
     return ValidationRoute
+
+
+def error_responses(*errors: ErrorCode) -> dict[int | str, dict[str, object]]:
+    """Swagger `responses` 값. 같은 HTTP 상태의 오류는 예시 여러 개로 묶는다."""
+    by_status: dict[int, list[ErrorCode]] = {}
+    for error in errors:
+        by_status.setdefault(error.status_code, []).append(error)
+    return {
+        status: {
+            "description": " / ".join(f"{e.name} · {e.message}" for e in group),
+            "content": {
+                "application/json": {
+                    "examples": {
+                        e.name: {"summary": e.message, "value": {"code": e.name, "message": e.message}}
+                        for e in group
+                    },
+                },
+            },
+        }
+        for status, group in by_status.items()
+    }
