@@ -21,17 +21,18 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint(
-            "login_id ~ '^[a-z0-9._-]{1,50}$'",
-            name="ck_users_login_id_format",
+            "email = lower(btrim(email))",
+            name="ck_users_email_normalized",
         ),
+        CheckConstraint("length(btrim(nickname)) > 0", name="ck_users_nickname_not_blank"),
         CheckConstraint("status IN ('ACTIVE', 'INACTIVE')", name="ck_users_status"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"), index=True)
-    login_id: Mapped[str] = mapped_column(String(50), unique=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
-    display_name: Mapped[str] = mapped_column(String(50))
+    nickname: Mapped[str] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(20), server_default="ACTIVE")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

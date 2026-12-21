@@ -2,6 +2,7 @@
 fastapi
 uvicorn
 pydantic
+email-validator
 
 sqlalchemy
 psycopg[binary]

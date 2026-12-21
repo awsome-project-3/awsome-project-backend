@@ -69,7 +69,7 @@ def login(
             db,
             security,
             client_ip=client_ip,
-            login_id=payload.login_id,
+            email=payload.email,
             password=payload.password.get_secret_value(),
         )
     except SecurityStoreUnavailable:
@@ -94,8 +94,8 @@ def get_me(
     response.headers["Cache-Control"] = "no-store"
     return CurrentAccountResponse(
         id=account.id,
-        login_id=account.login_id,
-        display_name=account.display_name,
+        email=account.email,
+        nickname=account.nickname,
         role=account.role,
     )
 

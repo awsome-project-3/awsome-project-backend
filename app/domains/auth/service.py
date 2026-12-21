@@ -19,8 +19,8 @@ _DUMMY_PASSWORD_HASH = password_hasher.hash("unused login fallback")
 @dataclass(frozen=True)
 class AuthenticatedAccount:
     id: int
-    login_id: str
-    display_name: str
+    email: str
+    nickname: str
     role: str
     token: AccessToken
 
@@ -33,25 +33,25 @@ def register_account(db: Session, registration: AccountRegistration) -> int:
     user = repository.add_user(
         db,
         role_id=role_id,
-        login_id=registration.login_id.lower(),
-        display_name=registration.display_name,
+        email=registration.email.lower(),
+        nickname=registration.nickname,
         password_hash=password_hasher.hash(registration.password.get_secret_value()),
     )
     return user.id
 
 
 def login(
-    db: Session, security: AuthSecurity, *, client_ip: str, login_id: str, password: str
+    db: Session, security: AuthSecurity, *, client_ip: str, email: str, password: str
 ) -> str:
-    normalized_id = login_id.lower()
-    retry_after = security.store.login_retry_after(client_ip, normalized_id)
+    normalized_email = email.lower()
+    retry_after = security.store.login_retry_after(client_ip, normalized_email)
     if retry_after:
         raise AppException(
             AuthErrorCode.AUTH_LOGIN_RATE_LIMITED,
             headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
         )
 
-    user = repository.get_user_by_login_id(db, normalized_id)
+    user = repository.get_user_by_email(db, normalized_email)
     password_hash = user.password_hash if user else _DUMMY_PASSWORD_HASH
     verified = password_hasher.verify(password, password_hash)
     if not verified or user is None or user.status != "ACTIVE":
@@ -71,7 +71,7 @@ def authenticate(
     if account is None:
         return None
     user, role = account
-    return AuthenticatedAccount(user.id, user.login_id, user.display_name, role, access_token)
+    return AuthenticatedAccount(user.id, user.email, user.nickname, role, access_token)
 
 
 def logout(account: AuthenticatedAccount, security: AuthSecurity) -> None:

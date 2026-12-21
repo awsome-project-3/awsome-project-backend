@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from app.domains.auth import settings
 from app.domains.auth.models import Role, User
@@ -28,25 +29,25 @@ def account(db, monkeypatch):
     db.flush()
     user = User(
         role_id=role.id,
-        login_id="student01",
+        email="student01@example.com",
         password_hash=password_hasher.hash(PASSWORD),
-        display_name="학습자",
+        nickname="학습자",
     )
     db.add(user)
     db.commit()
     return user
 
 
-def login(client, login_id="student01", password=PASSWORD):
-    return client.post(LOGIN_URL, json={"login_id": login_id, "password": password})
+def login(client, email="student01@example.com", password=PASSWORD):
+    return client.post(LOGIN_URL, json={"email": email, "password": password})
 
 
 def bearer(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_login_normalizes_id_and_me_returns_current_account(client, account):
-    response = login(client, login_id="  STUDENT01  ")
+def test_login_normalizes_email_and_me_returns_current_account(client, account):
+    response = login(client, email="  STUDENT01@EXAMPLE.COM  ")
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
@@ -57,15 +58,15 @@ def test_login_normalizes_id_and_me_returns_current_account(client, account):
     assert me.status_code == 200
     assert me.json() == {
         "id": account.id,
-        "login_id": "student01",
-        "display_name": "학습자",
+        "email": "student01@example.com",
+        "nickname": "학습자",
         "role": "STUDENT",
     }
 
 
 def test_login_rejects_wrong_credentials_and_inactive_accounts(client, db, account):
     wrong_password = login(client, password="wrong")
-    missing_account = login(client, login_id="missing")
+    missing_account = login(client, email="missing@example.com")
     account.status = "INACTIVE"
     db.commit()
     inactive_account = login(client)
@@ -95,7 +96,7 @@ def test_login_validation_does_not_echo_password(client):
 def test_account_registration_rejects_passwords_outside_policy(password):
     with pytest.raises(ValidationError) as error:
         AccountRegistration(
-            login_id="new-student", display_name="수강생", role="STUDENT", password=password
+            email="new-student@example.com", nickname="수강생", role="STUDENT", password=password
         )
     assert error.value.errors(include_input=False)[0]["loc"] == ("password",)
     assert password not in str(error.value)
@@ -104,17 +105,57 @@ def test_account_registration_rejects_passwords_outside_policy(password):
 def test_registration_hashes_valid_password_and_preserves_spaces(client, db, account):
     password = " New Example #42 "
     registration = AccountRegistration(
-        login_id="  NEW-STUDENT  ", display_name="새 수강생", role="STUDENT", password=password
+        email="  NEW-STUDENT@EXAMPLE.COM  ", nickname="새 수강생", role="STUDENT", password=password
     )
     user_id = register_account(db, registration)
     db.commit()
 
     saved_user = db.get(User, user_id)
-    assert saved_user.login_id == "new-student"
+    assert saved_user.email == "new-student@example.com"
     assert saved_user.password_hash.startswith("$argon2id$")
     assert password not in saved_user.password_hash
-    assert login(client, login_id="new-student", password=password).status_code == 200
-    assert login(client, login_id="new-student", password=password.strip()).status_code == 401
+    assert login(client, email="new-student@example.com", password=password).status_code == 200
+    assert login(client, email="new-student@example.com", password=password.strip()).status_code == 401
+
+
+def test_registration_allows_duplicate_nicknames(db, account):
+    registration = AccountRegistration(
+        email="another@example.com",
+        nickname=f"  {account.nickname}  ",
+        role="STUDENT",
+        password="Another password #42",
+    )
+    user_id = register_account(db, registration)
+    db.commit()
+
+    assert db.get(User, user_id).nickname == account.nickname
+
+
+def test_registration_enforces_unique_normalized_email(db, account):
+    registration = AccountRegistration(
+        email="  STUDENT01@EXAMPLE.COM  ",
+        nickname="다른 닉네임",
+        role="STUDENT",
+        password="Another password #42",
+    )
+    with pytest.raises(IntegrityError) as error:
+        with db.begin_nested():
+            register_account(db, registration)
+
+    assert error.value.orig.sqlstate == "23505"
+
+
+@pytest.mark.parametrize("nickname", ["", "   ", "가" * 51])
+def test_registration_rejects_invalid_nicknames(nickname):
+    with pytest.raises(ValidationError) as error:
+        AccountRegistration(
+            email="student01@example.com",
+            nickname=nickname,
+            role="STUDENT",
+            password="Another password #42",
+        )
+
+    assert error.value.errors(include_input=False)[0]["loc"] == ("nickname",)
 
 
 @pytest.mark.parametrize("password", ["", "a" * 1025])

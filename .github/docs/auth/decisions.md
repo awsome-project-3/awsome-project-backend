@@ -13,8 +13,8 @@
 
 | 메서드와 경로 | 요청 및 권한 | 성공 응답 |
 | --- | --- | --- |
-| `POST /api/auth/login` | 공개, JSON `login_id`·`password` | `200` · `access_token`, `token_type: "bearer"`, `expires_in: 900` |
-| `GET /api/auth/me` | 활성 계정의 Bearer 토큰 | `200` · `id`, `login_id`, `display_name`, `role` |
+| `POST /api/auth/login` | 공개, JSON `email`·`password` | `200` · `access_token`, `token_type: "bearer"`, `expires_in: 900` |
+| `GET /api/auth/me` | 활성 계정의 Bearer 토큰 | `200` · `id`, `email`, `nickname`, `role` |
 | `POST /api/auth/logout` | 활성 계정의 Bearer 토큰 | `204` · 본문 없음, 클라이언트 토큰 삭제 |
 
 | 상태 | 반환 조건과 헤더 |
@@ -26,6 +26,34 @@
 | `503` | 인증 설정 오류 또는 보안 저장소 사용 불가 |
 
 보호 API 헤더 — `Authorization: Bearer <access_token>`
+
+### 이메일·닉네임 API 계약
+
+| 변경 | 적용 |
+| --- | --- |
+| 로그인 입력 | `email`, `password` 사용 |
+| 사용자 정보 | `email`, `nickname` 반환 |
+| 필드 교체 | 기존 `login_id` → `email`, `display_name` → `nickname`. 클라이언트 요청·응답 매핑도 함께 변경 |
+| 이메일 비교 | 전체 주소의 대소문자를 동일하게 취급하는 서비스 정책. 검증·정규화 후 동일 문자열로 저장·조회·로그인 제한 적용 |
+| 닉네임 중복 | 허용. 사용자 식별과 권한 판단에는 `users.id` 사용 |
+| DB 적용 | 팀 DB 설정 시 변경된 컬럼과 제약 적용. 기존 DB에 대한 자동 컬럼 변경·데이터 변환 생략 |
+| 이메일 소유 확인 | 형식 검증만 적용. 이메일 인증과 공개 회원가입은 후속 범위 |
+
+```json
+{
+  "email": "student01@example.com",
+  "password": "사용자가 입력한 비밀번호"
+}
+```
+
+```json
+{
+  "id": 1,
+  "email": "student01@example.com",
+  "nickname": "학습자",
+  "role": "STUDENT"
+}
+```
 
 ## 사용자 흐름
 
@@ -39,7 +67,7 @@ GitHub 다이어그램 도구 모음 — 확대·축소, 화면 이동, 확대 �
 flowchart TD
     Login(["사용자 · 로그인 요청<br/>POST /api/auth/login"]) --> Input{"HTTPS·요청 형식 확인"}
     Input -->|실패| Invalid["400 · HTTPS 필요<br/>422 · 입력 오류"]
-    Input -->|통과| Limit{"IP·로그인 ID별 시도 한도 확인"}
+    Input -->|통과| Limit{"IP·이메일별 시도 한도 확인"}
     Limit -. 카운터 조회·갱신 .-> Counter[("인증 저장소<br/>Redis 또는 개발 메모리")]
     Limit -->|한도 초과| Rate["429 · Retry-After"]
     Limit -->|한도 이내| Credentials{"비밀번호·계정 상태 확인"}
@@ -92,7 +120,7 @@ flowchart TD
 | --- | --- |
 | `auth/router.py` | HTTP 입력 전달, 서비스 결과를 상태 코드·응답 본문·헤더로 변환 |
 | `auth/schemas.py` | Pydantic 요청 검증 및 응답 구조 정의 |
-| `auth/service.py` | 로그인 ID 정규화와 시도 제한 판단, 비밀번호·계정 상태 확인, 토큰 인증, 로그아웃 대상 토큰 선택 |
+| `auth/service.py` | 정규화된 이메일로 시도 제한 판단, 비밀번호·계정 상태 확인, 토큰 인증, 로그아웃 대상 토큰 선택 |
 | `auth/repository.py` | SQLAlchemy 사용자·역할 조회 및 사용자 레코드 저장 |
 | `auth/models.py` | 사용자·역할 ORM 매핑과 FK·UNIQUE·CHECK 선언 |
 | `auth/settings.py` | 인증 환경 변수 읽기, 서명 키 검사, 개발용 메모리·공용 Redis 저장소 선택 및 생성 |
@@ -124,7 +152,7 @@ flowchart TD
 
 | 코드 | HTTP | 메시지 |
 | --- | --- | --- |
-| `AUTH_FAILED` | 401 | 아이디 또는 비밀번호를 확인하세요. |
+| `AUTH_FAILED` | 401 | 이메일 또는 비밀번호를 확인하세요. |
 | `AUTH_REQUIRED` | 401 | 로그인이 필요합니다. |
 | `AUTH_STUDENT_REQUIRED` | 403 | 수강생만 이용할 수 있습니다. |
 | `AUTH_HTTPS_REQUIRED` | 400 | HTTPS 연결이 필요합니다. |
@@ -143,7 +171,7 @@ from app.core.exceptions import ErrorCode
 
 @unique
 class AuthErrorCode(ErrorCode):
-    AUTH_FAILED = (401, "아이디 또는 비밀번호를 확인하세요.")
+    AUTH_FAILED = (401, "이메일 또는 비밀번호를 확인하세요.")
 ```
 
 ```python
@@ -160,7 +188,7 @@ raise AppException(
 ```json
 {
   "code": "AUTH_FAILED",
-  "message": "아이디 또는 비밀번호를 확인하세요."
+  "message": "이메일 또는 비밀번호를 확인하세요."
 }
 ```
 
@@ -170,11 +198,12 @@ raise AppException(
 
 | 항목 | 정책 |
 | --- | --- |
-| 로그인 ID | 앞뒤 공백 제거 후 영문 소문자로 정규화. 저장 형식은 영문 소문자·숫자·점·밑줄·하이픈 1~50자 |
+| 이메일 | Pydantic `EmailStr`와 `email-validator`로 형식 검증. 앞뒤 공백 제거 및 전체 주소 소문자 정규화, 최대 254자. 등록·로그인·요청 제한에 같은 값 사용 |
+| 닉네임 | 앞뒤 공백 제거 후 1~50자. 중복 허용, 사용자 관계는 `users.id`로 식별 |
 | 새 비밀번호 | 15~128자, 영문·숫자·ASCII 특수문자 각각 1자 이상. Pydantic `Field`와 `AfterValidator`로 검증 |
 | 로그인 비밀번호 | 1~1024자. 앞뒤 공백을 포함한 원래 입력과 DB 해시를 `pwdlib[argon2]`로 검증 |
 | 비밀번호 보관 | 솔트를 포함한 Argon2id 해시 사용 |
-| 로그인 시도 제한 | 최초 시도부터 60초 동안 요청 IP당 30회, 정규화된 로그인 ID당 10회. 비밀번호 검증 전에 집계. 성공·실패·존재하지 않는 ID에 동일 기준 적용 |
+| 로그인 시도 제한 | 최초 시도부터 60초 동안 요청 IP당 30회, 정규화된 이메일당 10회. 비밀번호 검증 전에 집계. 성공·실패·미등록 이메일에 동일 기준 적용 |
 | 토큰 검증 | 서명과 `sub`, `iat`, `exp`, `iss`, `aud`, `jti` 확인. `sub`는 문자열 사용자 ID, `jti`는 발급마다 생성되는 식별자 |
 | 사용자 상태·권한 | 보호 요청마다 DB에서 계정의 활성 상태와 현재 역할 조회. 계정 비활성화와 역할 변경은 다음 요청에 반영. 학생 전용 API에 `require_student` 사용 |
 | 로그아웃 | 요청에 사용한 토큰의 `jti`를 해당 토큰의 원래 만료 시각까지 보관. 다음 보호 요청에서 폐기 여부 확인. 다른 토큰은 각자의 만료 시각과 폐기 상태 적용. 이전 버전의 `jti` 없는 토큰은 재로그인 필요 |
@@ -195,7 +224,8 @@ raise AppException(
 | --- | --- |
 | `users.role_id` | `NOT NULL`, `roles.id` 참조. 사용자당 단일 역할 |
 | `roles.code` | `UNIQUE`. 팀 DB 설정 시 `STUDENT`, `INSTRUCTOR`, `ADMIN` 등록 |
-| `users.login_id` | `NOT NULL`, `UNIQUE`, 정규화된 로그인 ID |
+| `users.email` | `VARCHAR(254)`, `NOT NULL`, `UNIQUE`, 소문자·앞뒤 공백 제거 CHECK |
+| `users.nickname` | `VARCHAR(50)`, `NOT NULL`, 공백 닉네임 방지 CHECK. 중복 허용 |
 | `users.status` | `ACTIVE` 또는 `INACTIVE`. 기본값 `ACTIVE` |
 | `users.created_at`, `users.updated_at` | PostgreSQL 시간대 포함 타입. 수정 시각은 SQLAlchemy에서 갱신 |
 
@@ -219,8 +249,8 @@ from app.domains.auth.schemas import AccountRegistration
 from app.domains.auth.service import register_account
 
 registration = AccountRegistration(
-    login_id="student01",
-    display_name="학습자",
+    email="student01@example.com",
+    nickname="학습자",
     role="STUDENT",
     password=getpass("Password: "),
 )

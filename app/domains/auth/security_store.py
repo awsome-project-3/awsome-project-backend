@@ -16,7 +16,7 @@ class SecurityStoreUnavailable(Exception):
 
 
 class SecurityStore(Protocol):
-    def login_retry_after(self, client_ip: str, login_id: str) -> int: ...
+    def login_retry_after(self, client_ip: str, email: str) -> int: ...
 
     def is_revoked(self, token_id: str) -> bool: ...
 
@@ -48,9 +48,9 @@ class RedisSecurityStore:
             count, _, ttl = transaction.execute()
         return max(1, ceil(ttl / 1000)) if count > limit else 0
 
-    def login_retry_after(self, client_ip: str, login_id: str) -> int:
+    def login_retry_after(self, client_ip: str, email: str) -> int:
         return self._retry_after(f"{_KEY_PREFIX}ip:{client_ip}", _IP_LIMIT) or self._retry_after(
-            f"{_KEY_PREFIX}account:{login_id}", _ACCOUNT_LIMIT
+            f"{_KEY_PREFIX}account:{email}", _ACCOUNT_LIMIT
         )
 
     def is_revoked(self, token_id: str) -> bool:
@@ -84,12 +84,12 @@ class LocalSecurityStore:
         self._attempts[key] = (count + 1, expiry)
         return ceil(expiry - now) if count >= limit else 0
 
-    def login_retry_after(self, client_ip: str, login_id: str) -> int:
+    def login_retry_after(self, client_ip: str, email: str) -> int:
         with self._lock:
             now = time()
             self._cleanup(now)
             return self._retry_after(("ip", client_ip), _IP_LIMIT, now) or self._retry_after(
-                ("account", login_id), _ACCOUNT_LIMIT, now
+                ("account", email), _ACCOUNT_LIMIT, now
             )
 
     def is_revoked(self, token_id: str) -> bool:

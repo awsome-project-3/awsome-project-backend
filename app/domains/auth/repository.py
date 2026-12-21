@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 from app.domains.auth.models import Role, User
 
 
-def get_user_by_login_id(db: Session, login_id: str) -> User | None:
-    return db.scalar(select(User).where(User.login_id == login_id))
+def get_user_by_email(db: Session, email: str) -> User | None:
+    return db.scalar(select(User).where(User.email == email))
 
 
 def get_role_id(db: Session, code: str) -> int | None:
@@ -15,12 +15,12 @@ def get_role_id(db: Session, code: str) -> int | None:
 
 
 def add_user(
-    db: Session, *, role_id: int, login_id: str, display_name: str, password_hash: str
+    db: Session, *, role_id: int, email: str, nickname: str, password_hash: str
 ) -> User:
     user = User(
         role_id=role_id,
-        login_id=login_id,
-        display_name=display_name,
+        email=email,
+        nickname=nickname,
         password_hash=password_hash,
     )
     db.add(user)

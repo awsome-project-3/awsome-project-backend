@@ -3,10 +3,23 @@
 from string import ascii_letters, digits, punctuation
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    StringConstraints,
+)
 
-LoginId = Annotated[
-    str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9._-]{1,50}$")
+
+def normalize_email(email: str) -> str:
+    return email.lower()
+
+
+EmailAddress = Annotated[
+    EmailStr, AfterValidator(normalize_email), Field(max_length=254)
 ]
 
 
@@ -34,14 +47,16 @@ NewPassword = Annotated[
 class AccountRegistration(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    login_id: LoginId
-    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    email: EmailAddress
+    nickname: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
+    ]
     role: Literal["STUDENT", "INSTRUCTOR", "ADMIN"]
     password: NewPassword
 
 
 class LoginRequest(BaseModel):
-    login_id: LoginId
+    email: EmailAddress
     password: Annotated[SecretStr, Field(min_length=1, max_length=1024)]
 
 
@@ -53,6 +68,6 @@ class LoginResponse(BaseModel):
 
 class CurrentAccountResponse(BaseModel):
     id: int
-    login_id: str
-    display_name: str
+    email: str
+    nickname: str
     role: str

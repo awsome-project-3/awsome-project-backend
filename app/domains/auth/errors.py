@@ -7,7 +7,7 @@ from app.core.exceptions import ErrorCode
 
 @unique
 class AuthErrorCode(ErrorCode):
-    AUTH_FAILED = (401, "아이디 또는 비밀번호를 확인하세요.")
+    AUTH_FAILED = (401, "이메일 또는 비밀번호를 확인하세요.")
     AUTH_REQUIRED = (401, "로그인이 필요합니다.")
     AUTH_STUDENT_REQUIRED = (403, "수강생만 이용할 수 있습니다.")
     AUTH_HTTPS_REQUIRED = (400, "HTTPS 연결이 필요합니다.")
