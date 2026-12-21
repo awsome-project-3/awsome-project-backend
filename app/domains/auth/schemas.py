@@ -55,6 +55,23 @@ class AccountRegistration(BaseModel):
     password: NewPassword
 
 
+# 공개 회원가입으로 선택 가능한 역할. ADMIN은 운영자 사전 등록만 허용
+SignupRole = Literal["STUDENT", "INSTRUCTOR"]
+
+
+class SignupRequest(BaseModel):
+    """공개 회원가입 요청. 역할은 STUDENT·INSTRUCTOR 중 선택."""
+
+    model_config = ConfigDict(hide_input_in_errors=True, extra="forbid")
+
+    email: EmailAddress
+    nickname: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
+    ]
+    role: SignupRole = Field(description="STUDENT 또는 INSTRUCTOR. ADMIN 선택 불가")
+    password: NewPassword
+
+
 class LoginRequest(BaseModel):
     email: EmailAddress
     password: Annotated[SecretStr, Field(min_length=1, max_length=1024)]
@@ -71,3 +88,7 @@ class CurrentAccountResponse(BaseModel):
     email: str
     nickname: str
     role: str
+
+
+class SignupResponse(CurrentAccountResponse):
+    pass
