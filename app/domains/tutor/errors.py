@@ -7,6 +7,7 @@ from app.core.exceptions import ErrorCode
 
 @unique
 class TutorErrorCode(ErrorCode):
+    TUTOR_INVALID_REQUEST = (422, "요청 형식을 확인하세요.")
     TUTOR_NOT_ENROLLED = (403, "수강 중인 강의가 아닙니다.")
     TUTOR_CONVERSATION_NOT_FOUND = (404, "대화를 찾을 수 없습니다.")
     TUTOR_CONVERSATION_FORBIDDEN = (403, "본인의 대화만 이용할 수 있습니다.")

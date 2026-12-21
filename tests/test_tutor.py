@@ -6,6 +6,7 @@ from sqlalchemy import select, text
 
 from app.domains.tutor import graph, materials
 from app.domains.tutor.aws_docs import AwsDocsError, AwsDocument
+from app.domains.tutor.errors import TutorErrorCode
 from app.domains.tutor.models import MessageCitation
 
 URL = "/api/tutor-conversations"
@@ -20,6 +21,11 @@ CHUNK = {
     "score": 0.91,
     "source_url": None,
 }
+
+
+def assert_error(response, error: TutorErrorCode) -> None:
+    assert response.status_code == error.status_code
+    assert response.json() == {"code": error.name, "message": error.message}
 
 
 @pytest.fixture(autouse=True)
@@ -158,11 +164,11 @@ def test_one_search_failure_is_tolerated(ask, search):
 def test_nothing_is_saved_when_answer_fails(ask, search, model, client, conversation):
     search.docs = AwsDocsError("down")
     search.rag = httpx.Response(503, json={"detail": {"code": "X", "message": "장애"}})
-    assert ask().status_code == 503
+    assert_error(ask(), TutorErrorCode.TUTOR_UNAVAILABLE)
 
     search.docs = [AwsDocument(title="S3 docs", url="https://docs/s3")]
     model.replies["tutor"] = RuntimeError("down")
-    assert ask().status_code == 503
+    assert_error(ask(), TutorErrorCode.TUTOR_UNAVAILABLE)
     assert client.get(f"{URL}/{conversation}/messages").json() == []
 
 
@@ -170,9 +176,7 @@ def test_search_rejection_is_returned(ask, search):
     search.rag = httpx.Response(
         400, json={"detail": {"code": "INVALID_SCOPE", "message": "단원 불일치"}}
     )
-    response = ask()
-    assert response.status_code == 400
-    assert response.json()["code"] == "TUTOR_INVALID_SCOPE"
+    assert_error(ask(), TutorErrorCode.TUTOR_INVALID_SCOPE)
 
 
 def test_personal_info_is_masked_before_search(ask, search, model):
@@ -232,16 +236,26 @@ def test_daily_limit_counts_own_questions(ask, settings, db):
 
 def test_access_is_limited(client, login, conversation, ask):
     path = f"{URL}/{conversation}/messages"
-    assert client.post(URL, json={"course_id": 99}).status_code == 403
+    not_enrolled = client.post(URL, json={"course_id": 99})
+    assert_error(not_enrolled, TutorErrorCode.TUTOR_NOT_ENROLLED)
     missing = f"{URL}/00000000-0000-0000-0000-000000000000/messages"
-    assert client.get(missing).status_code == 404
-    assert ask("   ").status_code == 422
+    assert_error(client.get(missing), TutorErrorCode.TUTOR_CONVERSATION_NOT_FOUND)
 
     login(OTHER_STUDENT)
-    assert client.get(path).status_code == 403
-    assert ask().status_code == 403
+    assert_error(client.get(path), TutorErrorCode.TUTOR_CONVERSATION_FORBIDDEN)
+    assert_error(ask(), TutorErrorCode.TUTOR_CONVERSATION_FORBIDDEN)
     login(STUDENT, "INSTRUCTOR")
-    assert client.get(path).status_code == 403
+    assert client.get(path).json()["code"] == "AUTH_STUDENT_REQUIRED"
+
+
+@pytest.mark.parametrize("content", ["   ", "비밀" * 1001])
+def test_invalid_question_is_rejected_without_echo(ask, content):
+    response = ask(content)
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "TUTOR_INVALID_REQUEST"
+    assert set(body["detail"][0]) == {"type", "loc", "msg"}
+    assert "비밀" not in response.text
 
 
 def test_login_is_required(client):

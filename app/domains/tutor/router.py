@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import CurrentUser, require_student
+from app.core.exceptions import validation_route
 from app.db.session import get_db
 from app.domains.tutor import service
+from app.domains.tutor.errors import TutorErrorCode
 from app.domains.tutor.schemas import (
     AnswerResponse,
     ConversationCreate,
@@ -20,7 +22,12 @@ from app.domains.tutor.schemas import (
 router = APIRouter(
     prefix="/tutor-conversations",
     tags=["AI 튜터"],
-    responses={401: {"description": "로그인하지 않음"}},
+    route_class=validation_route(TutorErrorCode.TUTOR_INVALID_REQUEST),
+    responses={
+        400: {"description": "운영 환경에서 HTTPS 필요"},
+        401: {"description": "로그인하지 않음"},
+        503: {"description": "인증 서비스 사용 불가"},
+    },
 )
 
 Db = Annotated[Session, Depends(get_db)]
@@ -52,8 +59,8 @@ def start_conversation(
     summary="질문 전송",
     responses=OWN_CONVERSATION
     | {
-        400: {"description": "강의·단원·섹션 소속 불일치"},
-        503: {"description": "모델 호출 또는 자료 검색 실패"},
+        400: {"description": "강의·단원·섹션 소속 불일치 또는 HTTPS 필요"},
+        503: {"description": "모델 호출·자료 검색 실패 또는 인증 서비스 사용 불가"},
     },
 )
 async def send_message(

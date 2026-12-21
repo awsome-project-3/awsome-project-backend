@@ -51,7 +51,7 @@ class TutorContext:
 
 class TutorState(TypedDict, total=False):
     question: str
-    history: list[dict]
+    history: list[dict[str, str]]
     sources: list[Source]
     result: GuardedResult
     cited: list[Source]
@@ -162,7 +162,7 @@ _graph = _builder.compile()
 
 
 async def run_tutor(
-    question: str, history: list[dict], context: TutorContext
+    question: str, history: list[dict[str, str]], context: TutorContext
 ) -> tuple[GuardedResult, list[Source]]:
     """결과와 답변에 인용된 자료 반환."""
     state = await _graph.ainvoke(

@@ -37,7 +37,9 @@
 - `thread_id`는 `tutor_threads.id`(uuid)와 동일. 이의신청·차단 신고 HITL은 각 행의 `hitl_thread_id` 사용
 - 체크포인터는 PostgreSQL (파드 재시작 후 같은 `thread_id`로 재개)
 - 근거 청크가 없거나 유사도 기준 미달이면 "자료에서 찾지 못했다"로 응답
-- 튜터 검색 범위는 완료 단원 + 현재 단원
+- 튜터 검색 범위는 현재 단원과 섹션. 질문마다 `chapter_id`, `section_id`를 필수로 전달
+- 체크포인터는 이의신청·차단 신고 HITL 구현 때 추가. 대화 기록은 `tutor_messages`에서 조회
+- 수강 여부(`enrollments`)와 응시 상태(`exam_sessions`)는 담당 도메인의 공개 서비스가 없어 튜터 리포지토리에서 직접 조회. 서비스가 생기면 교체
 - 임베딩은 Bedrock `amazon.titan-embed-text-v2:0`, 1024차원, 정규화 사용, 코사인 유사도. 학습 자료 저장과 질문 검색에 같은 값 사용
 
 ## MCP 도구
@@ -46,10 +48,11 @@ MCP(Model Context Protocol)는 AI 에이전트가 외부 기능을 호출하는 
 
 | 도구 | 하는 일 | 사용 시점 | 서버 담당 |
 | --- | --- | --- | --- |
-| AWS 공식 문서 검색 (AWS Documentation MCP) | AWS 공식 문서를 검색해 제목·주소·요약 반환 | 학습 자료 외에 공식 문서 근거가 필요할 때 | AWS 공개 서버, 연결은 최재우 (T-33) |
+| AWS 공식 문서 검색 (AWS Documentation MCP) | AWS 공식 문서를 검색해 제목·주소·요약 반환 | 질문마다 학습 자료와 동시에 검색 | AWS 공개 서버, 연결은 최재우 (T-33) |
 | 학습 이력 조회 | 학생의 완료 단원, 풀이 결과 조회 | 튜터 검색 범위와 약점 단원 확인 | 한지연 (T-31) |
 | 성적 정정 | 이의신청 신청자의 풀이 결과 수정 | 강사가 이의신청을 승인했을 때 1회 | 한지연 (T-32) |
 
+- AWS 공식 문서 검색 결과는 제목과 한 줄 요약이라 보조 자료로 사용. 본문 앞부분을 읽는 방식은 시험 질문 6개 중 1~2개만 개선되고 질문마다 약 1,900토큰이 늘어 제외
 - AWS 공식 문서 검색은 `search_aws_docs(query, limit)`로 호출. AWS 계정과 키 불필요
 - MCP 서버는 API 서버 안에서 하위 프로세스로 실행. 배포 환경에서 외부 HTTPS 통신 필요
 - 검색어가 AWS로 전송되므로 개인정보 마스킹 후 호출
@@ -57,10 +60,11 @@ MCP(Model Context Protocol)는 AI 에이전트가 외부 기능을 호출하는 
 
 ## 오류 코드
 
-응답 형식은 `{"code", "message"}`. 정의 위치는 `app/domains/tutor/errors.py`.
+공통 형식과 추가 절차는 [아키텍처 문서](../architecture.md#오류-정의와-공통-예외-처리), 로그인·역할 오류는 [인증·인가 설계](../auth/decisions.md#공통-예외-처리) 기준. 정의 위치는 `app/domains/tutor/errors.py`.
 
 | 코드 | HTTP | 발생 조건 |
 | --- | --- | --- |
+| `TUTOR_INVALID_REQUEST` | 422 | 입력 검증 실패. 입력값을 제외한 필드별 `detail` 포함 |
 | `TUTOR_NOT_ENROLLED` | 403 | 수강 중인 강의가 아님 |
 | `TUTOR_CONVERSATION_NOT_FOUND` | 404 | 대화 없음 |
 | `TUTOR_CONVERSATION_FORBIDDEN` | 403 | 본인의 대화가 아님 |
@@ -71,20 +75,29 @@ MCP(Model Context Protocol)는 AI 에이전트가 외부 기능을 호출하는 
 
 ### 튜터 질의응답
 
-```python
-async def run_tutor(
-    thread_id: UUID, user_id: int, course_id: int, question: str,
-    exam_session_id: UUID | None, request_id: str,
-) -> TutorResult: ...
-```
-
-| `TutorResult` 필드 | 타입 | 설명 |
+| 메서드 | 경로 | 용도 |
 | --- | --- | --- |
-| `answer` | `str` | 답변 본문 (차단 시 안내 문구) |
-| `harness_result` | `str` | `PASSED`, `BLOCKED` |
-| `citations` | `list[Citation]` | `chunk_id`, `rank_no`, `score` |
-| `harness_event_id` | `int \| None` | 차단 시 이벤트 ID (신고 버튼에 사용) |
-| `trace_id` | `str` | 트레이스 ID |
+| `POST` | `/api/tutor-conversations` | 대화 시작. 요청 `course_id` |
+| `POST` | `/api/tutor-conversations/{conversation_id}/messages` | 질문 전송. 요청 `chapter_id`, `section_id`, `content`(1~2,000자) |
+| `GET` | `/api/tutor-conversations/{conversation_id}/messages` | 대화 기록 조회 |
+
+질문 처리 순서
+
+1. `check_question`으로 하루 한도, 개인정보 마스킹, 인젝션 검사. 외부 검색 전에 실행
+2. 학습 자료와 AWS 공식 문서를 동시에 검색. 한쪽이 실패하면 나머지로 계속, 모두 실패하면 `503`
+3. 근거가 없으면 모델을 호출하지 않고 "학습 자료에서 찾지 못했습니다." 응답
+4. `guarded_completion`으로 답변 생성과 검사. 직전 질문·답변 1회분을 함께 전달하고 차단된 메시지는 제외
+5. 답변에 인용된 자료만 본문 끝에 "참고 자료"로 추가. 학습 자료 청크는 `message_citations`에 저장
+
+- 차단된 질문도 `201` 응답. `harness_result`가 `BLOCKED`이고 `content`는 안내 문구, `harness_event_id`는 차단 신고에 사용
+- 응시 상태는 질문마다 서버에서 다시 확인
+- 답변 실패 시 질문도 저장하지 않음
+
+### 학습 자료 검색 (규연 제안, 합의 필요)
+
+- `POST /api/internal/rag/search`를 `purpose: "LEARN"`, `top_k: 5`로 호출
+- 주소와 토큰은 환경 변수 `RAG_SEARCH_URL`, `INTERNAL_API_TOKEN` 사용. 주소가 없으면 검색 실패로 처리하고 AWS 공식 문서로 답변
+- 검색 API의 `400`, `403`, `404` 거부는 `TUTOR_INVALID_SCOPE`로 응답
 
 ### 문제 출제
 
