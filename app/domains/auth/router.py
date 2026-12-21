@@ -5,10 +5,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import get_authenticated_account
 from app.core.security import ACCESS_TOKEN_SECONDS
 from app.db.session import get_db
 from app.domains.auth import service
-from app.domains.auth.schemas import LoginRequest, LoginResponse
+from app.domains.auth.schemas import CurrentAccountResponse, LoginRequest, LoginResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -32,3 +33,17 @@ def login(
         )
     response.headers["Cache-Control"] = "no-store"
     return LoginResponse(access_token=token, expires_in=ACCESS_TOKEN_SECONDS)
+
+
+@router.get("/me", responses={401: {"description": "인증 실패"}})
+def get_me(
+    account: Annotated[service.AuthenticatedAccount, Depends(get_authenticated_account)],
+    response: Response,
+) -> CurrentAccountResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return CurrentAccountResponse(
+        id=account.id,
+        login_id=account.login_id,
+        display_name=account.display_name,
+        role=account.role,
+    )

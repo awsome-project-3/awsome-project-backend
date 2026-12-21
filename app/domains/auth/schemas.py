@@ -18,3 +18,10 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
+
+
+class CurrentAccountResponse(BaseModel):
+    id: int
+    login_id: str
+    display_name: str
+    role: str
