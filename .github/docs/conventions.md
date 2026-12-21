@@ -78,6 +78,40 @@ docs: API 명세서 업데이트
 - 경로 끝 슬래시 생략
 - 목록 필터링, 정렬, 페이지네이션에 쿼리 파라미터 사용
 
+### URL과 인증·권한 적용
+
+| 구분 | 규칙 |
+| --- | --- |
+| URL prefix | 리소스·업무 경로 구분에 사용. 예시 `/api/admin/users` |
+| 접근 제한 | 서버의 `Depends`로 요청마다 인증·역할 검사 |
+| 동일 권한의 API 묶음 | `APIRouter(dependencies=[Depends(권한의존성)])`에 공통 검사 선언 |
+| 사용자 정보가 필요한 API | 핸들러 인자에 `Annotated[CurrentUser, Depends(권한의존성)]` 선언 |
+| 개별 API 권한 | 데코레이터의 `dependencies` 또는 핸들러 인자에 명시 |
+| 기본 접근 정책 | `app/api/router.py`의 `protected_router`에 등록한 API는 로그인 필수. 새 도메인 라우터의 기본 등록 위치 |
+| 공개 API | 로그인 등 인증 없이 호출할 API만 `public_router`에 등록. `tests/test_api_access.py`의 `PUBLIC_OPERATIONS`에 함께 기재 |
+| 권한 계층 | 라우터에 선언된 의존성은 하위 API에도 누적 적용. 다른 역할이 필요한 API는 별도 라우터에 배치 |
+| 리소스 권한 | 수강 여부·강의 담당 여부·소유권은 검증된 사용자 ID로 도메인 서비스에서 확인 |
+| 요청자 ID | 경로·쿼리·본문으로 받지 않음. `Depends`로 받은 `user.id` 사용. 본인 데이터는 `/me` 형태 예시 `GET /api/enrollments/me` |
+| 다른 사용자 지정 | 관리 기능에서만 경로에 대상 사용자 ID 사용. 예시 `GET /api/admin/users/{user_id}` + `require_admin` |
+| 역할 이름 prefix | 한 역할 전용 묶음(`/admin`)에만 사용. 여러 역할이 쓰는 리소스는 리소스 이름 prefix + API별 역할 선언 |
+| 내부 API | `/internal` prefix와 함께 별도의 호출자 인증 및 접근 정책 적용 |
+
+공통 의존성 가져오기 경로는 `app.api.dependencies`. `get_current_user`, `require_student`, `require_instructor`, `require_admin` 사용.
+
+```python
+from fastapi import APIRouter, Depends
+
+from app.api.dependencies import require_admin
+
+# 관리자 전용 도메인 라우터 구성 예시. 상위 /api 라우터에 등록
+router = APIRouter(
+    prefix="/admin",
+    dependencies=[Depends(require_admin)],
+)
+```
+
+요청 흐름도, 역할 선언 예시, 새 API 체크리스트는 [인증·인가 설계](auth/decisions.md#api-접근-제어) 참조.
+
 ### HTTP 메서드
 
 | 메서드 | 용도 |

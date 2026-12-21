@@ -57,6 +57,7 @@ def test_login_and_me_without_database(auth_client):
         "nickname": "수강생",
         "role": "STUDENT",
     }
+    find_active_user.assert_called_once()
 
     find_active_user.return_value = None
     assert client.get("/api/auth/me", headers=headers).status_code == 401
@@ -209,3 +210,25 @@ def test_login_accepts_email_longer_than_fifty_characters(auth_client, monkeypat
 
     assert result.status_code == 401
     assert lookup.call_args.args[1] == email
+
+
+def test_swagger_has_korean_summaries_and_auth_error_examples(auth_client):
+    client, _ = auth_client
+    paths = client.get("/openapi.json").json()["paths"]
+
+    for path, method, summary in (
+        ("/api/auth/login", "post", "이메일 로그인"),
+        ("/api/auth/me", "get", "내 정보 조회"),
+        ("/api/auth/logout", "post", "로그아웃"),
+    ):
+        operation = paths[path][method]
+        assert operation["summary"] == summary
+        error = operation["responses"]["400"]
+        example = error["content"]["application/json"]["example"]
+        assert example["code"] == "AUTH_HTTPS_REQUIRED"
+        assert "https://" in example["message"]
+        assert "AUTH_HTTPS_REQUIRED" in error["description"]
+
+    assert not paths["/api/auth/login"]["post"].get("security")
+    for path, method in (("/api/auth/me", "get"), ("/api/auth/logout", "post")):
+        assert paths[path][method]["security"] == [{"HTTPBearer": []}]
