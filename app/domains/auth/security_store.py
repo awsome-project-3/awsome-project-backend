@@ -18,6 +18,8 @@ class SecurityStoreUnavailable(Exception):
 class SecurityStore(Protocol):
     def login_retry_after(self, client_ip: str, email: str) -> int: ...
 
+    def signup_retry_after(self, client_ip: str) -> int: ...
+
     def is_revoked(self, token_id: str) -> bool: ...
 
     def revoke(self, token_id: str, expires_at: int) -> None: ...
@@ -26,6 +28,7 @@ class SecurityStore(Protocol):
 _WINDOW_SECONDS = 60
 _IP_LIMIT = 30
 _ACCOUNT_LIMIT = 10
+_SIGNUP_IP_LIMIT = 10
 _KEY_PREFIX = "awsome:auth:"
 
 
@@ -52,6 +55,9 @@ class RedisSecurityStore:
         return self._retry_after(f"{_KEY_PREFIX}ip:{client_ip}", _IP_LIMIT) or self._retry_after(
             f"{_KEY_PREFIX}account:{email}", _ACCOUNT_LIMIT
         )
+
+    def signup_retry_after(self, client_ip: str) -> int:
+        return self._retry_after(f"{_KEY_PREFIX}signup-ip:{client_ip}", _SIGNUP_IP_LIMIT)
 
     def is_revoked(self, token_id: str) -> bool:
         with self._redis_operation():
@@ -91,6 +97,12 @@ class LocalSecurityStore:
             return self._retry_after(("ip", client_ip), _IP_LIMIT, now) or self._retry_after(
                 ("account", email), _ACCOUNT_LIMIT, now
             )
+
+    def signup_retry_after(self, client_ip: str) -> int:
+        with self._lock:
+            now = time()
+            self._cleanup(now)
+            return self._retry_after(("signup-ip", client_ip), _SIGNUP_IP_LIMIT, now)
 
     def is_revoked(self, token_id: str) -> bool:
         with self._lock:
