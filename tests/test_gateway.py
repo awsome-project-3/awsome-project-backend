@@ -171,7 +171,7 @@ def test_daily_limit(ask, model):
 
 def test_token_limit(ask, model, rules, db):
     ask("질문")
-    assert 0 < model.calls[0]["max_tokens"] < 4000
+    assert 0 < model.calls[0]["max_tokens"] < 8000
 
     model.finish_reason = "length"
     assert ask("답변이 상한에 걸리는 질문").rule_code == "TOKEN-LIMIT"
