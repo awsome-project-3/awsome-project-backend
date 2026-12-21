@@ -10,3 +10,14 @@ pgvector
 langgraph
 litellm
 boto3
+
+# 콘텐츠/RAG (feature/rag-pipeline)
+pydantic-settings
+alembic
+python-multipart
+pypdf
+beautifulsoup4
+httpx
+
+# 테스트
+pytest
