@@ -55,6 +55,18 @@ MCP(Model Context Protocol)는 AI 에이전트가 외부 기능을 호출하는 
 - 검색어가 AWS로 전송되므로 개인정보 마스킹 후 호출
 - 검색 실패 시 `AwsDocsError` 발생. 튜터는 학습 자료 근거만으로 답변 계속
 
+## 오류 코드
+
+응답 형식은 `{"code", "message"}`. 정의 위치는 `app/domains/tutor/errors.py`.
+
+| 코드 | HTTP | 발생 조건 |
+| --- | --- | --- |
+| `TUTOR_NOT_ENROLLED` | 403 | 수강 중인 강의가 아님 |
+| `TUTOR_CONVERSATION_NOT_FOUND` | 404 | 대화 없음 |
+| `TUTOR_CONVERSATION_FORBIDDEN` | 403 | 본인의 대화가 아님 |
+| `TUTOR_INVALID_SCOPE` | 400 | 검색 API가 강의·챕터·섹션 조합을 거부 |
+| `TUTOR_UNAVAILABLE` | 503 | 모델 호출 실패 또는 두 검색 모두 실패 |
+
 ## 연동 규격 (초안, 백엔드 확인 필요)
 
 ### 튜터 질의응답

@@ -28,6 +28,30 @@ class GuardedResult:
     rule_code: str | None = None
 
 
+def check_question(
+    db: Session, feature: str, question: str, context: HarnessContext
+) -> GuardedResult:
+    """하루 한도, 마스킹, 인젝션 검사. 통과하면 content는 마스킹한 질문.
+
+    질문을 외부 검색에 보내는 경우 검색 전에 호출.
+    """
+    rules = repository.get_rules(db)
+    if (
+        rules["DAILY-LIMIT"].enabled
+        and context.daily_request_count
+        > repository.get_model_setting(db, feature).learner_daily_limit
+    ):
+        return _block(db, rules["DAILY-LIMIT"], context)
+
+    question = _mask(rules, question)
+    rule = rules["PROMPT-INJECTION"]
+    if rule.enabled and guardrails.is_injection(
+        question, rule.threshold["block_phrases"], rule.threshold["allow_phrases"]
+    ):
+        return _block(db, rule, context)
+    return GuardedResult(passed=True, content=question)
+
+
 async def guarded_completion(
     db: Session, feature: str, messages: list[dict], context: HarnessContext
 ) -> GuardedResult:
@@ -35,32 +59,19 @@ async def guarded_completion(
 
     검사를 끝내지 못하면 답변을 반환하지 않고 LlmError 발생.
     """
+    checked = check_question(db, feature, messages[-1]["content"], context)
+    if not checked.passed:
+        return checked
+
     rules = repository.get_rules(db)
     setting = repository.get_model_setting(db, feature)
-
-    if (
-        rules["DAILY-LIMIT"].enabled
-        and context.daily_request_count > setting.learner_daily_limit
-    ):
-        return _block(db, rules["DAILY-LIMIT"], context)
-
-    if rules["PII-MASK"].enabled:
-        messages = [
-            message
-            if message["role"] == "system"
-            else message
-            | {"content": guardrails.mask_personal_info(message["content"])}
-            for message in messages
-        ]
-    question = messages[-1]["content"]
-
-    injection_rule = rules["PROMPT-INJECTION"]
-    if injection_rule.enabled and guardrails.is_injection(
-        question,
-        injection_rule.threshold["block_phrases"],
-        injection_rule.threshold["allow_phrases"],
-    ):
-        return _block(db, injection_rule, context)
+    question = checked.content
+    messages = [
+        message
+        if message["role"] == "system"
+        else message | {"content": _mask(rules, message["content"])}
+        for message in messages
+    ]
 
     token_rule = rules["TOKEN-LIMIT"]
     max_tokens = None
@@ -117,6 +128,12 @@ async def _check_answer(
     if "NONE" not in found:
         raise llm.LlmError("답변 검사 결과를 해석할 수 없음")
     return None
+
+
+def _mask(rules: dict[str, HarnessRule], text: str) -> str:
+    if not rules["PII-MASK"].enabled:
+        return text
+    return guardrails.mask_personal_info(text)
 
 
 def _block(db: Session, rule: HarnessRule, context: HarnessContext) -> GuardedResult:

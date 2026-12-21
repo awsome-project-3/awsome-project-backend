@@ -1,6 +1,7 @@
 import os
 from collections.abc import Callable, Generator
 
+import litellm
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
@@ -10,7 +11,7 @@ from app.api.dependencies import CurrentUser, get_current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.domains.harness.default_rules import register_default_rules
-from app.domains.harness.models import HarnessConfigVersion, HarnessRule
+from app.domains.harness.models import HarnessConfigVersion, HarnessRule, ModelSetting
 from app.domains.harness.repository import get_rules
 from app.main import app
 
@@ -46,6 +47,57 @@ def rules(db: Session) -> dict[str, HarnessRule]:
 @pytest.fixture
 def config_version(db: Session, rules) -> HarnessConfigVersion:
     return db.scalars(select(HarnessConfigVersion)).one()
+
+
+class FakeModel:
+    """tutor는 답변, judge는 답변 검사 결과. 예외를 넣으면 호출 실패."""
+
+    def __init__(self) -> None:
+        self.replies = {"tutor": "S3는 객체 스토리지입니다.", "judge": "NONE"}
+        self.finish_reason = "stop"
+        self.calls: list[dict] = []
+
+    async def acompletion(self, **kwargs):
+        self.calls.append(kwargs)
+        reply = self.replies[kwargs["model"]]
+        if isinstance(reply, Exception):
+            raise reply
+        return litellm.ModelResponse(
+            choices=[
+                {
+                    "message": {"role": "assistant", "content": reply},
+                    "finish_reason": self.finish_reason,
+                }
+            ],
+            usage=litellm.Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+        )
+
+    def models(self) -> list[str]:
+        return [call["model"] for call in self.calls]
+
+
+@pytest.fixture
+def model(monkeypatch) -> FakeModel:
+    fake = FakeModel()
+    monkeypatch.setattr(litellm, "acompletion", fake.acompletion)
+    return fake
+
+
+@pytest.fixture
+def settings(db) -> dict[str, ModelSetting]:
+    settings = {
+        feature: ModelSetting(
+            feature=feature,
+            primary_model=primary_model,
+            learner_daily_limit=50,
+            daily_budget_usd=10,
+            updated_by=1,
+        )
+        for feature, primary_model in (("TUTOR", "tutor"), ("JUDGE", "judge"))
+    }
+    db.add_all(settings.values())
+    db.commit()
+    return settings
 
 
 @pytest.fixture
