@@ -10,7 +10,6 @@ from app.domains.harness.models import HarnessEvent, HarnessRule
 @dataclass(frozen=True)
 class HarnessContext:
     user_id: int
-    learner_name: str
     course_id: int
     message_id: int
     request_id: str
@@ -50,11 +49,7 @@ async def guarded_completion(
             message
             if message["role"] == "system"
             else message
-            | {
-                "content": guardrails.mask_personal_info(
-                    message["content"], context.learner_name
-                )
-            }
+            | {"content": guardrails.mask_personal_info(message["content"])}
             for message in messages
         ]
     question = messages[-1]["content"]

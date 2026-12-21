@@ -1,7 +1,7 @@
 [
   {
     "rule_code": "PII-MASK",
-    "description": "학습자 이름·연락처를 가린 뒤 호출",
+    "description": "전화번호·이메일을 가린 뒤 호출",
     "stage": "PRE_CALL",
     "threshold": null
   },

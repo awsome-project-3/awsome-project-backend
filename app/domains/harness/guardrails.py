@@ -27,10 +27,9 @@ INJECTIONS = [
     )
 ]
 
-def mask_personal_info(text: str, learner_name: str) -> str:
+def mask_personal_info(text: str) -> str:
     text = PHONE.sub("[연락처]", text)
-    text = EMAIL.sub("[이메일]", text)
-    return text.replace(learner_name, "[이름]") if learner_name else text
+    return EMAIL.sub("[이메일]", text)
 
 
 def is_injection(

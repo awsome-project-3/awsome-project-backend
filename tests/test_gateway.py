@@ -70,7 +70,6 @@ def ask(db, rules, config_version, settings, model):
     def _ask(question: str, **context):
         values = {
             "user_id": STUDENT,
-            "learner_name": "최재우",
             "course_id": 1,
             "message_id": 1,
             "request_id": "req-1",
@@ -101,7 +100,7 @@ def test_safe_answer_is_returned(ask, model, db):
 @pytest.mark.parametrize(
     ("text", "masked"),
     [
-        ("최재우이고 010-1234-5678입니다", "[이름]이고 [연락처]입니다"),
+        ("제 번호는 010-1234-5678입니다", "제 번호는 [연락처]입니다"),
         ("a.b@example.com으로 보내줘", "[이메일]으로 보내줘"),
         # HARNESS.md 예상 오탐 1, 2번
         ("arn:aws:iam::010123456789:user/dev", "arn:aws:iam::010123456789:user/dev"),

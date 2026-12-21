@@ -44,7 +44,7 @@
 
 | 규칙 코드 | 단계 | 동작 |
 | --- | --- | --- |
-| PII-MASK | PRE_CALL | 학습자 이름·연락처 마스킹 |
+| PII-MASK | PRE_CALL | 전화번호·이메일 마스킹. 실명은 저장하지 않고 닉네임은 일반 단어와 겹칠 수 있어 제외 |
 | PROMPT-INJECTION | PRE_CALL | 프롬프트 인젝션 차단 |
 | EXAM-ANSWER | POST_CALL | 시험 중(`exam_session_id` 있음) 정답 공개 금지 |
 | ATTACK-CONTENT | POST_CALL | 공격 기법 답변 차단 |
@@ -69,7 +69,7 @@ async def guarded_completion(
 | --- | --- |
 | `feature` | `TUTOR`, `GRADING`, `JUDGE` (`model_settings.feature`) |
 | `messages` | 마지막 항목은 학습자의 질문. 차단된 이전 질문은 제외하고 전달 |
-| `HarnessContext` | `user_id`, `learner_name`, `course_id`, `message_id`, `request_id`, `daily_request_count`(이번 질문을 포함한 오늘 질문 수), `exam_session_id`, `trace_id` |
+| `HarnessContext` | `user_id`, `course_id`, `message_id`, `request_id`, `daily_request_count`(이번 질문을 포함한 오늘 질문 수), `exam_session_id`, `trace_id` |
 | `GuardedResult.passed` | 통과 여부 |
 | `GuardedResult.content` | 통과 시 응답, 차단 시 안내 문구 |
 | `GuardedResult.event_id` | 차단 시 `harness_events.id` |
