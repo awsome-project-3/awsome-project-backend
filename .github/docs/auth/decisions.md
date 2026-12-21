@@ -366,6 +366,66 @@ public_router.include_router(xxx_router)         # 예외. 공개 사유 리뷰 
 
 역할 계층 없음. `ADMIN`도 `require_student` API 호출 시 403. 여러 역할 허용이 필요하면 새 의존성을 `app/api/dependencies.py`에 추가하고 이 표에 기재.
 
+#### 여러 역할 허용 의존성 · 미구현
+
+> 현재 코드에 `require_roles` 없음. 두 개 이상의 역할이 함께 쓰는 API가 처음 생길 때 그 API와 같은 PR에서 구현. 구현 전에는 import 금지.
+
+| 항목 | 기준 |
+| --- | --- |
+| 도입 시점 | 강사와 관리자처럼 둘 이상의 역할이 같은 API를 호출해야 할 때 |
+| 도입하지 않는 방식 | 역할 계층(상위 역할이 하위 역할 권한 상속). 기존 `require_student`·`require_instructor`·`require_admin`의 단일 역할 비교 유지 |
+| 위치 | `app/api/dependencies.py` |
+| 오류 코드 | `AUTH_ROLE_REQUIRED` (403, 허용되지 않은 역할) 를 `auth/errors.py`에 추가 |
+| 함께 수정 | 이 절의 역할 의존성 표, `tests/test_auth_roles.py`에 허용 역할별 200·그 외 403·비로그인 401 테스트 |
+
+```python
+# app/api/dependencies.py — 구현 예시
+from collections.abc import Callable
+
+
+def require_roles(*roles: str) -> Callable[[CurrentUser], CurrentUser]:
+    allowed = frozenset(roles)
+
+    def check_role(
+        user: Annotated[CurrentUser, Depends(get_current_user)],
+    ) -> CurrentUser:
+        if user.role not in allowed:
+            raise AppException(AuthErrorCode.AUTH_ROLE_REQUIRED)
+        return user
+
+    return check_role
+```
+
+```python
+# 도메인 라우터 — 사용 예시
+from typing import Annotated
+
+from fastapi import Depends
+
+from app.api.dependencies import CurrentUser, require_roles
+
+InstructorOrAdmin = Annotated[CurrentUser, Depends(require_roles("INSTRUCTOR", "ADMIN"))]
+
+
+# 사용자 ID가 필요한 경우 — 함수 인자
+@router.get("/{question_id}/appeals")
+def list_appeals(question_id: int, user: InstructorOrAdmin, db: Db): ...
+
+
+# 접근 제한만 필요한 경우 — 데코레이터
+@router.patch(
+    "/{question_id}",
+    dependencies=[Depends(require_roles("INSTRUCTOR", "ADMIN"))],
+)
+def update_question(question_id: int, payload: QuestionUpdate, db: Db): ...
+```
+
+| 주의 | 기준 |
+| --- | --- |
+| 역할 이름 | `STUDENT`·`INSTRUCTOR`·`ADMIN` 대문자 그대로 전달. 오타는 해당 역할 전원 403으로 나타나므로 테스트로 확인 |
+| 단일 역할 | 한 역할만 허용하면 `require_roles` 대신 기존 `require_*` 사용 |
+| 리소스 권한 | 역할 통과 후 담당 강의·소유 여부는 기존과 동일하게 서비스에서 확인 |
+
 ### 역할 선언 방법
 
 | 적용 범위 | 선언 위치 | 코드 |
