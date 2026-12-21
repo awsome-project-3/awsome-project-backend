@@ -34,9 +34,10 @@ class CurrentUser:
     role: str
 
 
-def get_current_user() -> CurrentUser:
-    """임시 구현. auth 도메인의 인증 기능 연결 전까지 모든 요청 거부."""
-    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "로그인이 필요합니다.")
+def get_current_user(
+    account: Annotated[AuthenticatedAccount, Depends(get_authenticated_account)],
+) -> CurrentUser:
+    return CurrentUser(id=account.id, role=account.role)
 
 
 def require_student(
