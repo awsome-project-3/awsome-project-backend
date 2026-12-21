@@ -1,4 +1,4 @@
-"""4단계: 관리자 문서 API (등록, 상태 조회, 재처리, 인증 연동 전 거부)."""
+"""4단계: 관리자 문서 API (등록, 상태 조회, 재처리, ADMIN 외 거부)."""
 
 from collections.abc import Iterator
 
@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.dependencies import CurrentUser, get_current_user
 from app.core.rag_config import Settings, get_settings
 from app.domains.rag import router as rag_router
 from app.domains.rag.pipeline.embedding import HashEmbedder
@@ -26,8 +27,8 @@ def env(
     )
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[rag_router.get_ingestion_service] = lambda: ingestion
-    # 관리자 인증은 공통 인증 담당 영역이다. 테스트는 인증된 ADMIN id를 주입한다.
-    app.dependency_overrides[rag_router.get_admin_user_id] = lambda: seeded["admin"]
+    # 로그인 생략: get_current_user를 대체하면 require_admin·get_admin_user_id가 이 사용자 기준으로 동작한다.
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(seeded["admin"], "ADMIN")
     yield {"ids": seeded, "ingestion": ingestion, "sf": session_factory}
     app.dependency_overrides.clear()
 
@@ -89,16 +90,22 @@ def test_admin_upload_processes_and_reports_status(client: TestClient, env: dict
     assert again.json()["created"] is False and again.json()["version_id"] == body["version_id"]
 
 
-def test_admin_endpoints_rejected_until_auth_is_connected(client: TestClient, env: dict[str, object]) -> None:
-    # 인증 주입을 걷어 내면 기본 구현은 모든 관리자 요청을 401로 거부해야 한다.
-    del app.dependency_overrides[rag_router.get_admin_user_id]
+@pytest.mark.parametrize("role", ["STUDENT", "INSTRUCTOR"])
+def test_admin_endpoints_reject_non_admin(client: TestClient, env: dict[str, object], role: str) -> None:
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(999, role)
     ids = env["ids"]
     sec = _section(env["sf"], ids["course_id"], 1, 1)  # type: ignore[arg-type]
     data = {"document_type": "LEARNING_MATERIAL", "title": "x", "chapter_id": str(ids["chapter1"]), "section_id": str(sec)}
     res = client.post("/api/admin/documents", data=data, files={"file": ("a.html", b"<p>x</p>", "text/html")})
-    assert res.status_code == 401 and res.json()["code"] == "RAG_AUTH_NOT_CONFIGURED"
-    assert client.get("/api/admin/documents").status_code == 401
-    assert client.post("/api/admin/document-versions/1/reprocess").status_code == 401
+    assert res.status_code == 403 and res.json()["code"] == "AUTH_ADMIN_REQUIRED"
+    assert client.get("/api/admin/documents").status_code == 403
+    assert client.post("/api/admin/document-versions/1/reprocess").status_code == 403
+
+
+def test_admin_endpoints_require_login(client: TestClient, env: dict[str, object]) -> None:
+    del app.dependency_overrides[get_current_user]
+    res = client.get("/api/admin/documents")
+    assert res.status_code == 401 and res.json()["code"] == "AUTH_REQUIRED"
 
 
 def test_reprocess_api_and_conflict(client: TestClient, env: dict[str, object]) -> None:

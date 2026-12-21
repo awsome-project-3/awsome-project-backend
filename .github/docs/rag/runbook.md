@@ -69,6 +69,14 @@ manifest의 모든 항목에 `task`(단원.섹션)가 있어야 한다. 가이�
 .venv/Scripts/python -m app.domains.rag.cli chunks --only aws-01 guide
 ```
 
+강의 본문 적재: 학습하기 화면 본문(`content/aws-saa/`)도 LEARNING_MATERIAL로 넣는다. 작성 규칙은 [content/README.md](../../../content/README.md)에 있다.
+
+```bash
+.venv/Scripts/python -m app.domains.rag.cli build-content     # 14개 섹션 → data/rag/upload/content/ (HTML, manifest.jsonl, toc.json)
+.venv/Scripts/python -m app.domains.rag.cli ingest --manifest data/rag/upload/content/manifest.jsonl --input-dir data/rag/upload/content
+.venv/Scripts/python -m app.domains.rag.cli verify --manifest data/rag/upload/content/manifest.jsonl
+```
+
 ## 3. API 서버
 
 ```bash

@@ -3,13 +3,25 @@
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Query,
+    UploadFile,
+    status,
+)
+from fastapi import Path as PathParam
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import CurrentUser, require_admin
+from app.core.exceptions import AppException, error_responses
 from app.core.rag_config import Settings, get_settings
-from app.core.exceptions import AppException
 from app.db.session import get_db, get_session_factory
+from app.domains.auth.errors import AuthErrorCode
 from app.domains.rag import repository as repo
 from app.domains.rag.errors import RagErrorCode
 from app.domains.rag.models import DocumentChunk, DocumentVersion
@@ -24,17 +36,19 @@ from app.domains.rag.schemas import (
 )
 from app.domains.rag.service import DocumentInput, IngestionService
 
-admin_router = APIRouter(prefix="/admin", tags=["rag-admin"])
+admin_router = APIRouter(
+    prefix="/admin",
+    tags=["RAG 관리자"],
+    responses=error_responses(AuthErrorCode.AUTH_REQUIRED, AuthErrorCode.AUTH_ADMIN_REQUIRED),
+)
 
 
-def get_admin_user_id() -> int:
-    """관리자 인증 연동 지점. 반환값은 인증된 ADMIN 사용자의 users.id다.
+def get_admin_user_id(user: Annotated[CurrentUser, Depends(require_admin)]) -> int:
+    """공통 역할 검사(require_admin)를 통과한 ADMIN의 users.id. 자료 등록자(created_by)로 기록한다.
 
-    [연동 필요] 인증과 역할 검사는 공통 인증 담당(한지연)이 구현한다. 연동 전에는 모든 요청을
-    401로 거부해 관리자 API가 인증 없이 열리지 않게 한다. 공통 인증이 생기면 이 함수 본문만
-    공통 의존성(ADMIN 역할 검사) 호출로 바꾼다. 테스트는 app.dependency_overrides로 주입한다.
+    로그인하지 않으면 401 AUTH_REQUIRED, ADMIN이 아니면 403 AUTH_ADMIN_REQUIRED다.
     """
-    raise AppException(RagErrorCode.RAG_AUTH_NOT_CONFIGURED)
+    return user.id
 
 
 AdminId = Annotated[int, Depends(get_admin_user_id)]
@@ -54,18 +68,40 @@ def get_ingestion_service() -> IngestionService:
     return IngestionService(get_session_factory(), _storage(), _embedder(), get_settings())
 
 
-@admin_router.post("/documents", status_code=status.HTTP_201_CREATED, response_model=DocumentRegistered)
+@admin_router.post(
+    "/documents",
+    status_code=status.HTTP_201_CREATED,
+    response_model=DocumentRegistered,
+    summary="학습 자료 등록",
+    description=(
+        "원본 파일(HTML·PDF)을 업로드해 자료 버전을 등록하고 저장소(로컬·S3)에 저장. "
+        "같은 SHA-256 파일이면 기존 버전을 반환(`created=false`). "
+        "처리 방식이 inline이면 추출·청킹·임베딩·인덱싱을 백그라운드에서 실행. 관리자만 호출 가능."
+    ),
+    responses=error_responses(
+        RagErrorCode.RAG_INVALID_DOCUMENT_TYPE,
+        RagErrorCode.RAG_INVALID_SOURCE_TYPE,
+        RagErrorCode.RAG_TITLE_REQUIRED,
+        RagErrorCode.RAG_INVALID_SCOPE,
+        RagErrorCode.RAG_INVALID_SOURCE_URL,
+        RagErrorCode.RAG_FILE_EMPTY,
+        RagErrorCode.RAG_COURSE_NOT_FOUND,
+        RagErrorCode.RAG_DOCUMENT_SCOPE_CONFLICT,
+        RagErrorCode.RAG_FILE_TOO_LARGE,
+        RagErrorCode.RAG_UPLOAD_FAILED,
+    ),
+)
 async def register_document(
     admin_id: AdminId,
     background: BackgroundTasks,
-    file: Annotated[UploadFile, File()],
-    document_type: Annotated[str, Form()],
-    title: Annotated[str, Form()],
-    chapter_id: Annotated[int, Form()],
-    section_id: Annotated[int, Form()],
-    source_type: Annotated[str, Form()] = "UPLOAD",
-    course_id: Annotated[int | None, Form()] = None,
-    source_url: Annotated[str | None, Form()] = None,
+    file: Annotated[UploadFile, File(description="원본 파일(HTML 또는 PDF)")],
+    document_type: Annotated[str, Form(description="LEARNING_MATERIAL · EXAM_GUIDE · SAMPLE_QUESTION")],
+    title: Annotated[str, Form(description="자료 제목")],
+    chapter_id: Annotated[int, Form(description="단원 ID")],
+    section_id: Annotated[int, Form(description="섹션 ID. 공통 자료(가이드·샘플)는 1단원 1.1 섹션")],
+    source_type: Annotated[str, Form(description="UPLOAD · AWS_DOC")] = "UPLOAD",
+    course_id: Annotated[int | None, Form(description="강의 ID. 생략하면 RAG_COURSE_CODE 강의")] = None,
+    source_url: Annotated[str | None, Form(description="원문 주소(https). 같은 강의 안에서 자료 식별에 사용")] = None,
     service: IngestionService = Depends(get_ingestion_service),
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
@@ -99,8 +135,17 @@ async def register_document(
     )
 
 
-@admin_router.get("/documents", response_model=list[DocumentSummary])
-def list_documents(_: AdminId, course_id: int | None = None, db: Session = Depends(get_db)) -> list[DocumentSummary]:
+@admin_router.get(
+    "/documents",
+    response_model=list[DocumentSummary],
+    summary="학습 자료 목록 조회",
+    description="등록된 자료와 활성 버전을 반환. `course_id`를 주면 그 강의 자료만 반환. 관리자만 호출 가능.",
+)
+def list_documents(
+    _: AdminId,
+    course_id: Annotated[int | None, Query(description="강의 ID. 생략하면 전체")] = None,
+    db: Session = Depends(get_db),
+) -> list[DocumentSummary]:
     return [
         DocumentSummary(
             id=d.id,
@@ -118,8 +163,16 @@ def list_documents(_: AdminId, course_id: int | None = None, db: Session = Depen
     ]
 
 
-@admin_router.get("/document-versions/{version_id}", response_model=DocumentVersionOut)
-def get_document_version(version_id: int, _: AdminId, db: Session = Depends(get_db)) -> DocumentVersionOut:
+@admin_router.get(
+    "/document-versions/{version_id}",
+    response_model=DocumentVersionOut,
+    summary="자료 버전 처리 상태 조회",
+    description="버전의 처리 단계, 오류, 청크 수, 실행 이력을 반환. 저장소 키는 반환하지 않음. 관리자만 호출 가능.",
+    responses=error_responses(RagErrorCode.RAG_VERSION_NOT_FOUND),
+)
+def get_document_version(
+    version_id: Annotated[int, PathParam(description="자료 버전 ID")], _: AdminId, db: Session = Depends(get_db)
+) -> DocumentVersionOut:
     version = db.get(DocumentVersion, version_id)
     if version is None:
         raise AppException(RagErrorCode.RAG_VERSION_NOT_FOUND)
@@ -135,9 +188,15 @@ def get_document_version(version_id: int, _: AdminId, db: Session = Depends(get_
     "/document-versions/{version_id}/reprocess",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=ReprocessAccepted,
+    summary="자료 버전 재처리",
+    description=(
+        "저장된 원본으로 추출부터 다시 처리. 요청은 바로 202로 응답하고 처리는 백그라운드에서 실행. "
+        "청크 경계가 같으면 chunk_id를 유지하고 벡터만 갱신. 관리자만 호출 가능."
+    ),
+    responses=error_responses(RagErrorCode.RAG_VERSION_NOT_FOUND, RagErrorCode.RAG_RUN_IN_PROGRESS),
 )
 def reprocess_document_version(
-    version_id: int,
+    version_id: Annotated[int, PathParam(description="자료 버전 ID")],
     admin_id: AdminId,
     background: BackgroundTasks,
     service: IngestionService = Depends(get_ingestion_service),

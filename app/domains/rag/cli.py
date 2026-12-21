@@ -5,6 +5,7 @@
     python -m app.domains.rag.cli reprocess --version-id 3
     python -m app.domains.rag.cli verify [--top-k 5]
     python -m app.domains.rag.cli chunks [--only aws-01 guide] [--document-id 3]
+    python -m app.domains.rag.cli build-content   # content/ 강의 본문 → data/rag/upload/content/
 
 로컬 CLI와 Lambda는 같은 IngestionService를 사용한다.
 """
@@ -33,6 +34,8 @@ from app.domains.rag.service import DocumentInput, IngestionError, IngestionServ
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MANIFEST = ROOT / "data" / "rag" / "manifest.jsonl"
 DEFAULT_INPUT = ROOT / "data" / "rag" / "upload"
+DEFAULT_CONTENT = ROOT / "content" / "aws-saa"
+DEFAULT_CONTENT_OUT = DEFAULT_INPUT / "content"
 REPORT_DIR = ROOT / "reports"
 
 
@@ -101,7 +104,8 @@ def cmd_ingest(args: argparse.Namespace, settings: Settings) -> int:
                 if not path.exists():
                     raise IngestionError(f"입력 파일 없음: {entry['file']}")
                 data = path.read_bytes()
-                file_name, content_type = entry["file"], "application/pdf"
+                file_name = entry["file"]
+                content_type = "text/html; charset=utf-8" if file_name.endswith(".html") else "application/pdf"
                 if entry.get("sha256") and sha256_hex(data) != entry["sha256"]:
                     row["warning"] = "sha256이 manifest와 다름: 새 버전으로 처리"
                     if not args.accept_changed:
@@ -278,6 +282,22 @@ def cmd_chunks(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_build_content(args: argparse.Namespace, settings: Settings) -> int:
+    """강의 본문 Markdown을 적재용 HTML·manifest·목차로 만든다. DB에 접근하지 않는다."""
+    from app.domains.rag.pipeline.course_content import ContentError, build_course
+
+    try:
+        entries = build_course(Path(args.source), Path(args.out))
+    except ContentError as exc:
+        print(f"CONTENT_INVALID: {exc}")
+        return 1
+    for e in entries:
+        print(f"{e['key']:<14} {e['file']}")
+    print(f"{len(entries)}개 섹션 → {args.out}")
+    print(f"적재: python -m app.domains.rag.cli ingest --manifest {Path(args.out) / 'manifest.jsonl'} --input-dir {args.out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # app/db/session.py는 os.environ의 DATABASE_URL만 읽는다. 로컬 실행 편의를 위해 .env를 환경 변수로 올린다.
     # 이미 설정된 환경 변수(배포 환경 주입값)는 덮어쓰지 않으며, .env가 없으면 아무 일도 하지 않는다.
@@ -305,9 +325,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     p.add_argument("--only", nargs="*", help="manifest key 목록")
     p.add_argument("--document-id", type=int)
+    p = sub.add_parser("build-content", help="content/ 강의 본문을 적재용 HTML과 manifest로 변환")
+    p.add_argument("--source", default=str(DEFAULT_CONTENT))
+    p.add_argument("--out", default=str(DEFAULT_CONTENT_OUT))
     args = parser.parse_args(argv)
     settings = get_settings()
-    handlers = {"seed-dev": cmd_seed_dev, "ingest": cmd_ingest, "reprocess": cmd_reprocess, "verify": cmd_verify, "chunks": cmd_chunks}
+    handlers = {"seed-dev": cmd_seed_dev, "ingest": cmd_ingest, "reprocess": cmd_reprocess, "verify": cmd_verify, "chunks": cmd_chunks,
+                "build-content": cmd_build_content}
     return handlers[args.cmd](args, settings)
 
 

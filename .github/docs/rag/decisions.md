@@ -125,14 +125,13 @@ LIMIT :k;
 | `GET` | `/api/admin/document-versions/{version_id}` | 단계, 오류, 청크 수, 실행 이력. S3 키는 반환하지 않음 |
 | `POST` | `/api/admin/document-versions/{version_id}/reprocess` | 202. 실행 중이면 409 `RUN_IN_PROGRESS` |
 
-- 관리자 인증은 공통 인증 담당(한지연) 영역이다. 라우터의 `get_admin_user_id`가 연동 지점이며, 연동 전에는 모든 요청을 401 `RAG_AUTH_NOT_CONFIGURED`로 거부한다. develop 병합 후 `get_current_user`로 사용자를 받아 ADMIN이 아니면 403으로 거부하도록 바꾼다.
+- 관리자 API는 `protected_router`에 등록되어 로그인이 필요하다(401 `AUTH_REQUIRED`). 라우터의 `get_admin_user_id`가 공통 `require_admin`을 거쳐 ADMIN이 아니면 403 `AUTH_ADMIN_REQUIRED`로 거부하고, 통과한 사용자 id를 자료 등록자(`created_by`)로 기록한다.
 - 오류는 팀 공통 예외 처리를 따른다([architecture.md](../architecture.md) "오류 정의와 공통 예외 처리"). `app/domains/rag/errors.py`의 `RagErrorCode`로 `AppException`을 던지면 공통 핸들러가 `{"code","message"}`로 응답한다.
 - 수집 예외(`IngestionError`)는 `AppException`을 상속한다. 응답에는 오류 코드의 고정 메시지만 나간다. 버전 번호, 파일 크기 같은 요청별 사유는 예외 문자열(`detail`)에 담아 CLI 출력과 로그에만 남긴다.
 - 입력 형식 검증(422)은 FastAPI 기본 응답을 쓴다.
 
 | 코드 | HTTP | 발생 조건 |
 | --- | --- | --- |
-| `RAG_AUTH_NOT_CONFIGURED` | 401 | 관리자 인증 연동 전 모든 관리자 API 요청(임시) |
 | `RAG_INVALID_DOCUMENT_TYPE` | 400 | `document_type`이 허용 값이 아님 |
 | `RAG_INVALID_SOURCE_TYPE` | 400 | `source_type`이 허용 값이 아님 |
 | `RAG_TITLE_REQUIRED` | 400 | 제목이 비어 있음 |
@@ -169,8 +168,6 @@ LIMIT :k;
 
 | 대상 | 사안 | 권장안 | 우선순위 |
 | --- | --- | --- | --- |
-| 최재우 | 검색 호출 방식과 데이터 전달 | 데이터 계약(5장)과 임베딩(6장)은 확정. 같은 서버이므로 HTTP 내부 API 대신 파이썬 호출. 데이터는 팀 공유 DB 적재 또는 RAG 4개 테이블 `pg_dump`로 전달 | 즉시 |
-| 한지연 | 관리자 인증 연동 | `rag/router.py`의 `get_admin_user_id` 본문을 공통 ADMIN 역할 검사로 교체. 그 전까지 관리자 API는 401 | 개발 중 |
 | 한지연 | S3 키 규칙 | 3절의 `raw/{course_id}/{common\|chapter-N}/{document_id}/v{version_no}/{file_name}` 채택 | 개발 중 |
 | 한지연 | S3·Lambda·IAM·VPC·비밀 주입 | `raw/` ObjectCreated → `app.domains.rag.lambda_handler.handler`. 권한은 `s3:GetObject`(raw/*), `bedrock:InvokeModel`, RDS 보안 그룹 인바운드. 비밀은 Secrets Manager. 개인 AWS 계정에서 S3 → Lambda(VPC) → Bedrock(VPC 엔드포인트) → RDS 경로로 16건 처리를 확인했다(2026-12-21). 팀 계정 배포와 Secrets Manager 전환이 남았다. Terraform 초안은 별도로 전달한다 | 개발 중 |
 
