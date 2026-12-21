@@ -4,19 +4,77 @@
 """
 
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import CHAR, BigInteger, DateTime, ForeignKey, String, Text, false, func
+from sqlalchemy import (
+    CHAR,
+    JSON,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    Text,
+    false,
+    func,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+
+
+class HarnessRule(Base):
+    __tablename__ = "harness_rules"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    rule_code: Mapped[str] = mapped_column(String(20), unique=True)
+    description: Mapped[str] = mapped_column(String(255))
+    stage: Mapped[str] = mapped_column(String(20))
+    enabled: Mapped[bool] = mapped_column(server_default=true())
+    threshold: Mapped[dict | None] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class HarnessConfigVersion(Base):
+    __tablename__ = "harness_config_versions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    version_no: Mapped[int]
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ModelSetting(Base):
+    __tablename__ = "model_settings"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    feature: Mapped[str] = mapped_column(String(30), unique=True)
+    primary_model: Mapped[str] = mapped_column(String(100))
+    fallback_model: Mapped[str | None] = mapped_column(String(100))
+    learner_daily_limit: Mapped[int]
+    daily_budget_usd: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    config_version: Mapped[int] = mapped_column(server_default="1")
+    updated_by: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class HarnessEvent(Base):
     __tablename__ = "harness_events"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    rule_id: Mapped[int] = mapped_column(BigInteger)
-    config_version_id: Mapped[int] = mapped_column(BigInteger)
+    rule_id: Mapped[int] = mapped_column(ForeignKey("harness_rules.id"))
+    config_version_id: Mapped[int] = mapped_column(
+        ForeignKey("harness_config_versions.id")
+    )
     message_id: Mapped[int] = mapped_column(BigInteger)
     user_id: Mapped[int] = mapped_column(BigInteger)
     course_id: Mapped[int] = mapped_column(BigInteger)

@@ -10,10 +10,10 @@ INSTRUCTOR = 3
 
 
 @pytest.fixture
-def event(db) -> HarnessEvent:
+def event(db, rules, config_version) -> HarnessEvent:
     event = HarnessEvent(
-        rule_id=1,
-        config_version_id=1,
+        rule_id=rules["INJ-02"].id,
+        config_version_id=config_version.id,
         message_id=1,
         user_id=STUDENT,
         course_id=1,
