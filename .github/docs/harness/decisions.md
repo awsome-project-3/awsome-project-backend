@@ -60,18 +60,27 @@
 
 ```python
 async def guarded_completion(
-    feature: str, messages: list[dict], context: HarnessContext,
+    db: Session, feature: str, messages: list[dict], context: HarnessContext,
 ) -> GuardedResult: ...
 ```
 
 | 인자·필드 | 설명 |
 | --- | --- |
 | `feature` | `TUTOR`, `GRADING`, `JUDGE` (`model_settings.feature`) |
-| `HarnessContext` | `user_id`, `course_id`, `exam_session_id`, `message_id`, `request_id`, `trace_id` |
+| `messages` | 마지막 항목은 학습자의 질문. 차단된 이전 질문은 제외하고 전달 |
+| `HarnessContext` | `user_id`, `learner_name`, `course_id`, `message_id`, `request_id`, `daily_request_count`(이번 질문을 포함한 오늘 질문 수), `exam_session_id`, `trace_id` |
 | `GuardedResult.passed` | 통과 여부 |
 | `GuardedResult.content` | 통과 시 응답, 차단 시 안내 문구 |
 | `GuardedResult.event_id` | 차단 시 `harness_events.id` |
 | `GuardedResult.rule_code` | 차단 규칙 코드 |
+
+- `PII-01`과 `INJ-02`는 정규식으로 검사, `EXAM-01`과 `SEC-03`은 `JUDGE` 모델이 답변을 1회 검사
+- 답변 검사용 모델 호출이 질문마다 1회 추가됨. 두 규칙을 모두 끄면 호출 생략
+- 모델 호출이나 답변 검사에 실패하면 검사하지 않은 답변을 반환하지 않고 `LlmError` 발생
+- `LIM-01` 토큰 상한은 `harness_rules.threshold`의 `{"max_tokens": 4000}` 사용. 질문과 답변의 합계 기준
+- 차단 시 이벤트를 저장하고 전달받은 `db` 세션 커밋
+- 최대 단계 수 제한은 튜터 그래프 실행 설정에서 처리
+- `harness_rules`, `harness_config_versions`, `model_settings`에 초기값이 있어야 동작
 
 ### 차단 신고 HITL
 
