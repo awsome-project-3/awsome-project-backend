@@ -266,6 +266,7 @@ raise AppException(
 > 4. URL로 받은 리소스 ID(강의·신고 등)는 서비스에서 `user.id`와의 관계(소유·담당·수강)를 확인.
 > 5. 로그인 없이 호출할 API는 `public_router`에 등록하고 `tests/test_api_access.py`의 `PUBLIC_OPERATIONS`에 추가. 공개 사유를 PR에 기재.
 > 6. URL prefix는 경로 이름. 접근 제한 기능 없음. `/admin` 같은 prefix만 붙이고 `Depends`를 빠뜨리면 로그인한 누구나 호출 가능.
+> 7. 테스트·로컬 실행에서 로그인을 생략할 때는 `get_current_user`를 테스트용 사용자로 대체. 보호 API의 `public_router` 이동 금지. [테스트와 로컬 개발](#테스트와-로컬-개발) 참조.
 
 URL 작성 규칙은 [API URL 컨벤션](../conventions.md#url과-인증권한-적용) 참조.
 
@@ -330,6 +331,8 @@ flowchart LR
 
     Protected --> AuthMe["auth.protected_router<br/>GET /auth/me<br/>POST /auth/logout<br/>역할 무관"]
     Protected --> Harness["harness.router<br/>/block-reports<br/>API별 require_student"]
+    Protected --> Tutor["tutor.router<br/>/tutor-conversations<br/>API별 require_student"]
+    Protected --> Rag["rag.admin_router<br/>/admin/documents<br/>/admin/document-versions<br/>API별 get_admin_user_id · 연동 예정"]
     Protected -.-> Admin["admin.router · 예정<br/>prefix /admin<br/>라우터 단위 require_admin"]
     Protected -.-> Course["course.router · 예정<br/>prefix /courses<br/>API별 require_student · require_instructor"]
 
@@ -341,7 +344,7 @@ flowchart LR
     class Api root
     class Public,Login open
     class Protected guard
-    class AuthMe,Harness domain
+    class AuthMe,Harness,Tutor,Rag domain
     class Admin,Course planned
 ```
 
@@ -352,6 +355,16 @@ flowchart LR
 protected_router.include_router(course_router)   # 기본. 로그인 필수
 public_router.include_router(xxx_router)         # 예외. 공개 사유 리뷰 + PUBLIC_OPERATIONS 추가
 ```
+
+| 등록 라우터 | 담당 도메인 | 로그인 | 역할·인증 검사 |
+| --- | --- | --- | --- |
+| `auth.router` | 인증 | 불필요 | 없음. 회원가입·로그인 |
+| `auth.protected_router` | 인증 | 필수 | 역할 무관. 내 정보 조회·로그아웃 |
+| `harness.router` | 하네스 | 필수 | API별 `require_student` |
+| `tutor.router` | 튜터 | 필수 | API별 `require_student` |
+| `rag.admin_router` | RAG | 필수 | API별 `get_admin_user_id`. `require_admin` 연동 전까지 로그인 사용자 요청도 `401 / RAG_AUTH_NOT_CONFIGURED` |
+
+- `admin.router`(예정)와 `rag.admin_router`는 같은 `/admin` prefix 사용. 관리자 도메인 API 추가 시 `/admin/documents`, `/admin/document-versions`와 겹치지 않는 경로 지정
 
 ### 역할 의존성
 
@@ -530,6 +543,146 @@ def get_block_report(db, user_id, report_id):
         raise AppException(HarnessErrorCode.HARNESS_REPORT_FORBIDDEN)
 ```
 
+### 테스트와 로컬 개발
+
+> **요약.** 테스트나 로컬 실행에서 로그인을 생략하려면 `get_current_user` 하나를 테스트용 사용자로 대체. 보호 API를 `public_router`로 옮기는 방식 금지.
+
+#### 왜 `get_current_user`를 대체하는가
+
+`protected_router`에 등록된 API는 요청마다 아래 순서로 검사. 역할 검사(`require_*`)와 도메인 전용 인증 의존성도 내부에서 `get_current_user`를 먼저 호출. 따라서 가장 앞의 `get_current_user`를 대체하면 뒤의 검사가 모두 대체한 사용자 기준으로 동작.
+
+```mermaid
+flowchart TD
+    Request(["테스트·로컬 요청<br/>Authorization 헤더 없음"]) --> Login{"1 · 로그인 검사<br/>get_current_user<br/>대체했는가"}
+
+    Login -->|대체 안 함| NoLogin["401 · AUTH_REQUIRED<br/>protected_router에서 차단"]
+    Login -->|대체함<br/>CurrentUser 1번 · ADMIN| Role{"2 · 역할 검사<br/>require_student · require_instructor · require_admin<br/>대체한 CurrentUser의 role로 비교"}
+
+    Role -->|role 불일치| WrongRole["403 · AUTH_*_REQUIRED"]
+    Role -->|role 일치 또는 역할 무관 API| Domain{"3 · 도메인 전용 의존성<br/>예 · RAG get_admin_user_id"}
+
+    Domain -->|없음·연동 완료·대체함| Handler["라우터 함수 실행<br/>user.id = 대체한 사용자 ID"]
+    Domain -->|미연동 상태에서 대체 안 함| DomainError["도메인 오류<br/>예 · 401 RAG_AUTH_NOT_CONFIGURED"]
+
+    classDef request fill:#E0F2FE,stroke:#0369A1,color:#0C4A6E
+    classDef check fill:#F3E8FF,stroke:#7E22CE,color:#3B0764
+    classDef business fill:#FFEDD5,stroke:#C2410C,color:#7C2D12
+    classDef success fill:#DCFCE7,stroke:#15803D,color:#14532D
+    classDef failure fill:#FEE2E2,stroke:#B91C1C,color:#7F1D1D
+    class Request request
+    class Login,Role check
+    class Domain business
+    class Handler success
+    class NoLogin,WrongRole,DomainError failure
+```
+
+| 대체한 의존성 | 결과 | 이유 |
+| --- | --- | --- |
+| 없음 | `401 / AUTH_REQUIRED` | 토큰 없는 요청을 `protected_router`가 차단 |
+| `get_current_user` | 로그인·역할 검사 통과 | 역할 검사가 대체한 사용자의 `role` 사용 |
+| 도메인 전용 의존성만 (예 · `get_admin_user_id`) | `401 / AUTH_REQUIRED` | 도메인 의존성보다 앞선 `get_current_user`에서 차단 |
+| `get_current_user` + 도메인 전용 의존성 | 통과 | 미연동 도메인 의존성도 테스트 값으로 대체 |
+
+#### pytest
+
+`tests/conftest.py`의 `login` fixture 사용. 내부에서 `app.dependency_overrides[get_current_user]`를 테스트용 `CurrentUser`로 대체. 테스트 종료 시 `client` fixture가 대체 내용 초기화.
+
+```python
+# login(사용자 ID, 역할). 역할 생략 시 STUDENT
+URL = "/api/tutor-conversations"
+
+
+def test_student_starts_conversation(client, login, course):
+    login(1)
+    response = client.post(URL, json={"course_id": course.id})
+    assert response.status_code == 201
+
+
+def test_instructor_cannot_use_student_api(client, login, conversation_id):
+    login(1, "INSTRUCTOR")
+    response = client.get(f"{URL}/{conversation_id}/messages")
+    assert response.status_code == 403
+    assert response.json()["code"] == "AUTH_STUDENT_REQUIRED"
+
+
+def test_other_student_cannot_read_conversation(client, login, conversation_id):
+    login(2)  # 대화를 만든 1번이 아닌 2번 수강생
+    assert client.get(f"{URL}/{conversation_id}/messages").status_code == 403
+
+
+def test_anonymous_request_is_rejected(client):
+    # login 호출 없음 — 비로그인 요청
+    assert client.post(URL, json={"course_id": 1}).status_code == 401
+```
+
+`course`, `conversation_id`는 각 도메인 테스트에서 준비하는 fixture 예시. 실제 사용 예는 `tests/test_tutor.py` 참고.
+
+| 상황 | 방법 |
+| --- | --- |
+| 역할별 동작 확인 | `login(사용자 ID, "STUDENT" · "INSTRUCTOR" · "ADMIN")` |
+| 다른 사용자의 리소스 접근 확인 | 리소스를 만든 사용자와 다른 ID로 `login` 호출 후 403 확인 |
+| 비로그인 동작 확인 | `login` 호출 없이 요청 |
+| `client` fixture를 쓰지 않는 테스트 | `app.dependency_overrides[get_current_user] = lambda: CurrentUser(id, role)` 직접 설정, 테스트 종료 시 `app.dependency_overrides.clear()` |
+| 도메인 전용 인증 의존성이 있는 API | `get_current_user`와 해당 의존성을 함께 대체 |
+
+```python
+# client fixture 없이 직접 설정하는 예시 — 도메인 전용 의존성까지 대체
+from app.api.dependencies import CurrentUser, get_current_user
+from app.domains.rag import router as rag_router
+from app.main import app
+
+app.dependency_overrides[get_current_user] = lambda: CurrentUser(admin_id, "ADMIN")
+app.dependency_overrides[rag_router.get_admin_user_id] = lambda: admin_id
+try:
+    ...  # TestClient(app)로 요청
+finally:
+    app.dependency_overrides.clear()
+```
+
+#### 로컬 서버
+
+| 목적 | 방법 |
+| --- | --- |
+| 실제 로그인 흐름 확인 | 회원가입 → 로그인 → Swagger의 Authorize에 토큰 입력 |
+| 로그인 생략 | 커밋하지 않는 실행 파일에서 `get_current_user` 대체 |
+
+실제 로그인 흐름
+
+1. 환경 변수 설정 — `AUTH_ENVIRONMENT=development`, `AUTH_JWT_SECRET`(32바이트 이상 임의 문자열), `DATABASE_URL`. Redis 없이 프로세스 메모리 저장소 사용
+2. 서버 실행 — `python -m uvicorn app.main:app --reload`
+3. `http://localhost:8000/docs`에서 `POST /api/auth/signup`으로 수강생·강사 계정 생성. 관리자 계정은 [초기 계정](#로컬-검증-및-초기-계정-등록) 절차 사용
+4. `POST /api/auth/login`으로 `access_token` 발급
+5. Swagger 오른쪽 위 **Authorize** 버튼에 토큰 입력. 이후 Swagger 요청에 `Authorization: Bearer <token>` 자동 포함
+6. 토큰 유효기간 15분. 만료 후 401이면 4번부터 반복
+
+로그인 생략 실행
+
+```python
+# dev_main.py — 프로젝트 루트, 로컬 전용. 커밋 금지
+from app.api.dependencies import CurrentUser, get_current_user
+from app.main import app
+
+# 모든 요청을 1번 사용자 · ADMIN으로 처리
+app.dependency_overrides[get_current_user] = lambda: CurrentUser(id=1, role="ADMIN")
+```
+
+```bash
+python -m uvicorn dev_main:app --reload
+```
+
+- 역할을 바꿔 확인할 때는 `role` 값만 변경
+- 서비스가 `user.id`로 DB를 조회하면 해당 ID의 사용자가 DB에 있어야 함
+- `.gitignore`에 `dev_main.py` 추가 권장. `app/main.py`·`app/api/router.py`에 대체 코드 작성 금지
+
+#### 금지
+
+| 방식 | 문제 |
+| --- | --- |
+| 보호 API를 `public_router`로 임시 이동 | 되돌리기 누락 시 운영에서 로그인 없이 노출. `tests/test_api_access.py` 실패 |
+| `app/main.py`·`app/api/router.py`에 `dependency_overrides` 작성 | 운영 서버에서도 인증 생략 |
+| 테스트에서 도메인 전용 인증 의존성만 대체 | `get_current_user`에서 401 발생 |
+| `PUBLIC_OPERATIONS`에 보호 API 추가로 테스트 통과 | 접근 정책 자동 검사 무력화 |
+
 ### 새 API 추가 체크리스트
 
 PR 전에 모든 항목 확인. AI 도구로 작성한 코드도 동일 적용.
@@ -540,6 +693,7 @@ PR 전에 모든 항목 확인. AI 도구로 작성한 코드도 동일 적용.
 - [ ] 리소스 ID를 받으면 서비스에서 소유·담당·수강 관계 확인 후 불일치 시 403
 - [ ] 다른 역할의 API를 같은 역할 전용 라우터(예 · `admin_router`)에 넣지 않음
 - [ ] 테스트 — 비로그인 401, 다른 역할 403, 허용 역할 성공, 다른 사용자 리소스 403
+- [ ] 테스트의 로그인 처리는 `login` fixture 또는 `get_current_user` 대체 사용. 도메인 전용 인증 의존성이 있으면 함께 대체
 - [ ] `pytest` 통과. `tests/test_api_access.py`가 로그인 누락을 자동 검사
 
 ### 자동 검사와 한계
