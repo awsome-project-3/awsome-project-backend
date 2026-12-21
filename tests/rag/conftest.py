@@ -18,7 +18,7 @@ from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
-from app.core.config import Settings, get_settings  # noqa: E402
+from app.core.rag_config import Settings, get_settings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 UPLOAD_DIR = Path(os.environ.get("RAG_INPUT_DIR", ROOT / "data" / "rag" / "upload"))

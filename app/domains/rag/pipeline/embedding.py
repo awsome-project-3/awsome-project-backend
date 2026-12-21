@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any, Protocol
 
-from app.core.config import Settings
+from app.core.rag_config import Settings
 
 HASH_MODEL_NAME = "local-hash-v1"
 _TOKEN = re.compile(r"[가-힣]+|[A-Za-z0-9]+")
