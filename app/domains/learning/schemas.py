@@ -1,10 +1,17 @@
 """학습 진도 API 응답."""
 
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
 class CourseProgressOut(BaseModel):
     course_id: int = Field(description="강의 ID")
+    status: Literal["IN_PROGRESS", "COMPLETED"] = Field(
+        description="수강 상태. IN_PROGRESS: 수강 중, COMPLETED: 강의의 모든 단원 완료"
+    )
+    completed_at: datetime | None = Field(description="수강 완료 시각. COMPLETED일 때만 값이 있음")
     total_sections: int = Field(description="강의의 전체 섹션 수")
     completed_sections: int = Field(description="완료한 섹션 수")
     completed_section_ids: list[int] = Field(description="완료한 섹션 ID 목록(학습 순서)")

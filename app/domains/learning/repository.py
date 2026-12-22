@@ -1,10 +1,11 @@
 """학습 진도 DB 접근.
 
 강의·단원·섹션·수강 테이블은 다른 담당의 ORM 모델을 import하지 않고 경량 테이블 참조로 조회한다.
-section_completions, chapter_progress는 이 도메인이 쓴다.
+section_completions, chapter_progress, enrollments의 수강 상태(status, completed_at)는 이 도메인이 쓴다.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import column, exists, func, select, table, update
 from sqlalchemy.dialects.postgresql import insert
@@ -13,14 +14,23 @@ from sqlalchemy.orm import Session
 courses_t = table("courses", column("id"))
 chapters_t = table("chapters", column("id"), column("course_id"), column("chapter_no"))
 sections_t = table("sections", column("id"), column("chapter_id"), column("sort_order"))
-enrollments_t = table("enrollments", column("user_id"), column("course_id"))
+enrollments_t = table(
+    "enrollments", column("user_id"), column("course_id"), column("status"), column("completed_at")
+)
 section_completions_t = table("section_completions", column("user_id"), column("section_id"))
 chapter_progress_t = table(
     "chapter_progress", column("user_id"), column("chapter_id"), column("status"), column("completed_at")
 )
 
-CHAPTER_IN_PROGRESS = "IN_PROGRESS"
-CHAPTER_COMPLETED = "COMPLETED"
+# 단원 진도와 수강 상태가 같은 값을 쓴다
+IN_PROGRESS = "IN_PROGRESS"
+COMPLETED = "COMPLETED"
+
+
+@dataclass(frozen=True)
+class Enrollment:
+    status: str
+    completed_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -42,14 +52,17 @@ def course_exists(db: Session, course_id: int) -> bool:
     return bool(db.scalar(select(exists().where(courses_t.c.id == course_id))))
 
 
-def is_enrolled(db: Session, user_id: int, course_id: int) -> bool:
-    return bool(
-        db.scalar(
-            select(
-                exists().where(enrollments_t.c.user_id == user_id, enrollments_t.c.course_id == course_id)
-            )
-        )
+def get_enrollment(db: Session, user_id: int, course_id: int, *, lock: bool = False) -> Enrollment | None:
+    """수강 정보. lock이면 행 잠금을 건다.
+
+    섹션 완료 처리는 수강 행을 먼저 잠가 같은 학생·강의의 요청을 하나씩 처리한다.
+    그래서 단원 완료·강의 완료를 판단할 때 동시에 들어온 다른 섹션 완료를 놓치지 않는다.
+    """
+    stmt = select(enrollments_t.c.status, enrollments_t.c.completed_at).where(
+        enrollments_t.c.user_id == user_id, enrollments_t.c.course_id == course_id
     )
+    row = db.execute(stmt.with_for_update() if lock else stmt).first()
+    return Enrollment(*row) if row else None
 
 
 def get_section_location(db: Session, section_id: int) -> SectionLocation | None:
@@ -70,43 +83,57 @@ def add_section_completion(db: Session, user_id: int, section_id: int) -> None:
     )
 
 
-def lock_chapter_progress(db: Session, user_id: int, chapter_id: int) -> str:
-    """단원 진도 행을 만들고(없으면 IN_PROGRESS) 행 잠금을 건 뒤 상태를 돌려준다.
-
-    같은 단원의 섹션 완료 요청이 동시에 와도 잠금 순서대로 완료 수를 세므로 단원 완료를 놓치지 않는다.
-    """
+def ensure_chapter_progress(db: Session, user_id: int, chapter_id: int) -> str:
+    """단원 진도 행을 만들고(없으면 IN_PROGRESS) 상태를 돌려준다."""
     db.execute(
         insert(chapter_progress_t)
-        .values(user_id=user_id, chapter_id=chapter_id, status=CHAPTER_IN_PROGRESS)
+        .values(user_id=user_id, chapter_id=chapter_id, status=IN_PROGRESS)
         .on_conflict_do_nothing(index_elements=["user_id", "chapter_id"])
     )
     return db.execute(
-        select(chapter_progress_t.c.status)
-        .where(chapter_progress_t.c.user_id == user_id, chapter_progress_t.c.chapter_id == chapter_id)
-        .with_for_update()
+        select(chapter_progress_t.c.status).where(
+            chapter_progress_t.c.user_id == user_id, chapter_progress_t.c.chapter_id == chapter_id
+        )
     ).scalar_one()
 
 
-def is_chapter_all_completed(db: Session, user_id: int, chapter_id: int) -> bool:
-    remaining = db.scalar(
+def _remaining_sections(db: Session, user_id: int, *conditions: object) -> int:
+    """조건에 맞는 섹션 중 아직 완료하지 않은 섹션 수."""
+    return db.scalar(
         select(func.count())
         .select_from(sections_t)
+        .join(chapters_t, chapters_t.c.id == sections_t.c.chapter_id)
         .where(
-            sections_t.c.chapter_id == chapter_id,
+            *conditions,
             ~exists().where(
                 section_completions_t.c.user_id == user_id,
                 section_completions_t.c.section_id == sections_t.c.id,
             ),
         )
     )
-    return remaining == 0
+
+
+def is_chapter_all_completed(db: Session, user_id: int, chapter_id: int) -> bool:
+    return _remaining_sections(db, user_id, sections_t.c.chapter_id == chapter_id) == 0
+
+
+def is_course_all_completed(db: Session, user_id: int, course_id: int) -> bool:
+    return _remaining_sections(db, user_id, chapters_t.c.course_id == course_id) == 0
 
 
 def mark_chapter_completed(db: Session, user_id: int, chapter_id: int) -> None:
     db.execute(
         update(chapter_progress_t)
         .where(chapter_progress_t.c.user_id == user_id, chapter_progress_t.c.chapter_id == chapter_id)
-        .values(status=CHAPTER_COMPLETED, completed_at=func.now())
+        .values(status=COMPLETED, completed_at=func.now())
+    )
+
+
+def mark_enrollment_completed(db: Session, user_id: int, course_id: int) -> None:
+    db.execute(
+        update(enrollments_t)
+        .where(enrollments_t.c.user_id == user_id, enrollments_t.c.course_id == course_id)
+        .values(status=COMPLETED, completed_at=func.now())
     )
 
 
@@ -130,7 +157,7 @@ def get_course_progress(db: Session, user_id: int, course_id: int) -> CourseProg
         .join(chapters_t, chapters_t.c.id == chapter_progress_t.c.chapter_id)
         .where(
             chapter_progress_t.c.user_id == user_id,
-            chapter_progress_t.c.status == CHAPTER_COMPLETED,
+            chapter_progress_t.c.status == COMPLETED,
             chapters_t.c.course_id == course_id,
         )
         .order_by(chapter_progress_t.c.chapter_id)

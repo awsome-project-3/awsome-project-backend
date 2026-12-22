@@ -23,7 +23,10 @@ def curriculum(db: Session) -> None:
         "CREATE TABLE courses (id BIGINT PRIMARY KEY)",
         "CREATE TABLE chapters (id BIGINT PRIMARY KEY, course_id BIGINT NOT NULL, chapter_no INT NOT NULL)",
         "CREATE TABLE sections (id BIGINT PRIMARY KEY, chapter_id BIGINT NOT NULL, sort_order INT NOT NULL)",
-        "CREATE TABLE enrollments (user_id BIGINT, course_id BIGINT, PRIMARY KEY (user_id, course_id))",
+        "CREATE TABLE enrollments (user_id BIGINT, course_id BIGINT,"
+        " status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS', completed_at TIMESTAMPTZ NULL,"
+        " PRIMARY KEY (user_id, course_id),"
+        " CHECK ((status = 'COMPLETED') = (completed_at IS NOT NULL)))",
         "CREATE TABLE section_completions (user_id BIGINT, section_id BIGINT,"
         " completed_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (user_id, section_id))",
         "CREATE TABLE chapter_progress (user_id BIGINT, chapter_id BIGINT,"
@@ -33,7 +36,7 @@ def curriculum(db: Session) -> None:
         # 단원 2를 먼저 넣어 ID 순서가 아닌 단원 번호·섹션 순서로 정렬하는지 확인
         f"INSERT INTO chapters VALUES ({CHAPTER2}, {COURSE}, 2), ({CHAPTER1}, {COURSE}, 1), ({OTHER_CHAPTER}, {OTHER_COURSE}, 1)",
         f"INSERT INTO sections VALUES (201, {CHAPTER2}, 1), (102, {CHAPTER1}, 2), (101, {CHAPTER1}, 1), (901, {OTHER_CHAPTER}, 1)",
-        f"INSERT INTO enrollments VALUES ({STUDENT}, {COURSE}), ({OTHER_STUDENT}, {COURSE})",
+        f"INSERT INTO enrollments (user_id, course_id) VALUES ({STUDENT}, {COURSE}), ({OTHER_STUDENT}, {COURSE})",
     ):
         db.execute(text(ddl))
     db.commit()
@@ -47,12 +50,22 @@ def _chapter_status(db: Session, user_id: int, chapter_id: int) -> tuple[str, bo
     return (row[0], row[1]) if row else None
 
 
+def _enrollment_status(db: Session, user_id: int) -> tuple[str, bool]:
+    row = db.execute(
+        text("SELECT status, completed_at IS NOT NULL FROM enrollments WHERE user_id=:u AND course_id=:c"),
+        {"u": user_id, "c": COURSE},
+    ).one()
+    return (row[0], row[1])
+
+
 def test_progress_starts_empty(client, login) -> None:
     login(STUDENT)
     res = client.get(f"/api/courses/{COURSE}/progress")
     assert res.status_code == 200
     assert res.json() == {
         "course_id": COURSE,
+        "status": "IN_PROGRESS",
+        "completed_at": None,
         "total_sections": 3,
         "completed_sections": 0,
         "completed_section_ids": [],
@@ -82,10 +95,24 @@ def test_completing_all_sections_completes_chapter(client, login, db) -> None:
     assert body["completed_chapter_ids"] == [CHAPTER1]
     assert body["percent"] == 67
     assert _chapter_status(db, STUDENT, CHAPTER1) == ("COMPLETED", True)
+    # 단원 하나만 완료해서는 수강 완료가 아님
+    assert body["status"] == "IN_PROGRESS" and body["completed_at"] is None
+    assert _enrollment_status(db, STUDENT) == ("IN_PROGRESS", False)
 
     body = client.post("/api/sections/201/completion").json()
     assert body["completed_chapter_ids"] == [CHAPTER1, CHAPTER2] and body["percent"] == 100
     assert body["current_section_id"] is None
+    assert body["status"] == "COMPLETED" and body["completed_at"] is not None
+    assert _enrollment_status(db, STUDENT) == ("COMPLETED", True)
+    assert _enrollment_status(db, OTHER_STUDENT) == ("IN_PROGRESS", False)
+
+
+def test_course_completion_time_is_kept_on_review(client, login, db) -> None:
+    login(STUDENT)
+    for section_id in (101, 102, 201):
+        completed_at = client.post(f"/api/sections/{section_id}/completion").json()["completed_at"]
+    again = client.post("/api/sections/101/completion").json()
+    assert again["status"] == "COMPLETED" and again["completed_at"] == completed_at
 
 
 def test_sections_must_be_completed_in_order(client, login, db) -> None:
