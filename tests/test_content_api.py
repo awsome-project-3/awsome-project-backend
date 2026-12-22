@@ -44,9 +44,26 @@ class FakeCurriculum:
         return user_id == STUDENT
 
 
+class FakeAccess:
+    """기본은 모든 섹션 학습 가능. 잠금 테스트에서 accessible을 바꾼다."""
+
+    def __init__(self) -> None:
+        self.accessible: set[int] = {r.id for rows in FakeCurriculum().sections.values() for r in rows}
+
+    def accessible_section_ids(self, user_id: int, course_id: int) -> set[int]:
+        return self.accessible
+
+
 @pytest.fixture
-def client() -> Generator[TestClient]:
-    app.dependency_overrides[get_content_service] = lambda: ContentService(FakeCurriculum(), DEFAULT_CONTENT_ROOT)
+def access() -> FakeAccess:
+    return FakeAccess()
+
+
+@pytest.fixture
+def client(access: FakeAccess) -> Generator[TestClient]:
+    app.dependency_overrides[get_content_service] = lambda: ContentService(
+        FakeCurriculum(), access, DEFAULT_CONTENT_ROOT
+    )
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -89,6 +106,24 @@ def test_first_and_last_sections_have_no_neighbor(client: TestClient) -> None:
     _as(STUDENT, "STUDENT")
     assert client.get(f"/api/sections/{_section_id('1.1')}/content").json()["prev_section_id"] is None
     assert client.get(f"/api/sections/{_section_id('4.4')}/content").json()["next_section_id"] is None
+
+
+def test_chapters_mark_sections_after_current_as_locked(client: TestClient, access: FakeAccess) -> None:
+    _as(STUDENT, "STUDENT")
+    # 3.3 학습 중: 3.3까지 열림, 3.4부터 잠김
+    access.accessible = {r.id for r in _sections() if (r.chapter_no, r.sort_order) <= (3, 3)}
+    sections = [s for c in client.get("/api/courses/1/chapters").json()["chapters"] for s in c["sections"]]
+    assert [s["task"] for s in sections if not s["locked"]][-1] == "3.3"
+    assert [s["task"] for s in sections if s["locked"]] == ["3.4", "3.5", "4.1", "4.2", "4.3", "4.4"]
+
+
+def test_locked_section_content_is_rejected(client: TestClient, access: FakeAccess) -> None:
+    _as(STUDENT, "STUDENT")
+    access.accessible = {_section_id("1.1")}
+    assert client.get(f"/api/sections/{_section_id('1.1')}/content").status_code == 200
+    res = client.get(f"/api/sections/{_section_id('4.1')}/content")
+    assert res.status_code == 403
+    assert res.json() == {"code": "CONTENT_SECTION_LOCKED", "message": "이전 섹션을 모두 완료해야 볼 수 있습니다."}
 
 
 @pytest.mark.parametrize(
