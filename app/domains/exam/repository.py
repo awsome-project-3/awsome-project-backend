@@ -1,17 +1,38 @@
 """모의시험 도메인 DB 접근.
 
 강의·수강·비전 모델 테이블은 다른 담당의 ORM 모델을 import하지 않고 경량 테이블 참조로 조회한다.
-exam_sessions와 응시 시작 시점의 vision_live_status·vision_events는 이 도메인이 쓴다.
+exam_sessions·exam_answers와 응시 시작·종료 시점의 vision_live_status·vision_events는 이 도메인이 쓴다.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import column, exists, insert, select, table
+from sqlalchemy import column, delete, exists, insert, select, table, update
 from sqlalchemy.orm import Session
 
-exams_t = table("exams", column("id"), column("course_id"), column("time_limit_min"), column("status"))
+exams_t = table(
+    "exams",
+    column("id"),
+    column("course_id"),
+    column("title"),
+    column("question_count"),
+    column("time_limit_min"),
+    column("status"),
+)
+courses_t = table("courses", column("id"), column("title"))
 enrollments_t = table("enrollments", column("user_id"), column("course_id"))
+exam_questions_t = table(
+    "exam_questions",
+    column("id"),
+    column("exam_id"),
+    column("question_no"),
+    column("stem"),
+    column("explanation"),
+    column("is_scored"),
+)
+exam_options_t = table(
+    "exam_options", column("id"), column("question_id"), column("label"), column("body"), column("is_correct")
+)
 exam_sessions_t = table(
     "exam_sessions",
     column("id"),
@@ -20,6 +41,17 @@ exam_sessions_t = table(
     column("status"),
     column("started_at"),
     column("expires_at"),
+    column("ended_at"),
+    column("score"),
+    column("correct_count"),
+)
+exam_answers_t = table(
+    "exam_answers",
+    column("session_id"),
+    column("question_id"),
+    column("option_ids"),
+    column("is_correct"),
+    column("submitted_at"),
 )
 vision_model_versions_t = table("vision_model_versions", column("id"), column("name"))
 vision_live_status_t = table(
@@ -44,6 +76,59 @@ class Exam:
     course_id: int
     time_limit_min: int
     status: str
+    title: str = ""
+
+
+@dataclass(frozen=True)
+class ExamSession:
+    id: str
+    exam_id: int
+    user_id: int
+    status: str
+    started_at: datetime
+    expires_at: datetime
+    ended_at: datetime | None
+    score: int | None
+    correct_count: int | None
+
+
+@dataclass(frozen=True)
+class Option:
+    id: int
+    label: str
+    body: str
+    is_correct: bool
+
+
+@dataclass(frozen=True)
+class Question:
+    id: int
+    question_no: int
+    stem: str
+    explanation: str | None
+    is_scored: bool
+    options: list[Option]
+
+    @property
+    def correct_option_ids(self) -> set[int]:
+        return {o.id for o in self.options if o.is_correct}
+
+
+@dataclass(frozen=True)
+class ExamListRow:
+    exam_id: int
+    course_id: int
+    course_title: str
+    title: str
+    question_count: int
+    time_limit_min: int
+
+
+@dataclass(frozen=True)
+class StoredAnswer:
+    question_id: int
+    option_ids: list[int] | None
+    is_correct: bool | None
 
 
 def has_in_progress_session(session: Session, user_id: int, now: datetime) -> bool:
@@ -61,11 +146,33 @@ def has_in_progress_session(session: Session, user_id: int, now: datetime) -> bo
 
 def get_exam(db: Session, exam_id: int) -> Exam | None:
     row = db.execute(
-        select(exams_t.c.id, exams_t.c.course_id, exams_t.c.time_limit_min, exams_t.c.status).where(
-            exams_t.c.id == exam_id
-        )
+        select(
+            exams_t.c.id, exams_t.c.course_id, exams_t.c.time_limit_min, exams_t.c.status, exams_t.c.title
+        ).where(exams_t.c.id == exam_id)
     ).first()
     return Exam(*row) if row else None
+
+
+def list_published_exams_for_user(db: Session, user_id: int, published: str) -> list[ExamListRow]:
+    """수강 등록한 강의의 공개 시험."""
+    rows = db.execute(
+        select(
+            exams_t.c.id,
+            exams_t.c.course_id,
+            courses_t.c.title,
+            exams_t.c.title,
+            exams_t.c.question_count,
+            exams_t.c.time_limit_min,
+        )
+        .join(courses_t, courses_t.c.id == exams_t.c.course_id)
+        .join(
+            enrollments_t,
+            (enrollments_t.c.course_id == exams_t.c.course_id) & (enrollments_t.c.user_id == user_id),
+        )
+        .where(exams_t.c.status == published)
+        .order_by(exams_t.c.course_id, exams_t.c.id)
+    ).all()
+    return [ExamListRow(*row) for row in rows]
 
 
 def is_enrolled(db: Session, user_id: int, course_id: int) -> bool:
@@ -93,6 +200,36 @@ def exam_session_in_progress_exists(db: Session, exam_id: int, user_id: int) -> 
     )
 
 
+def _session_columns():
+    c = exam_sessions_t.c
+    return (c.id, c.exam_id, c.user_id, c.status, c.started_at, c.expires_at, c.ended_at, c.score, c.correct_count)
+
+
+def get_session(db: Session, session_id: str) -> ExamSession | None:
+    row = db.execute(select(*_session_columns()).where(exam_sessions_t.c.id == session_id)).first()
+    return ExamSession(*row) if row else None
+
+
+def list_user_sessions(db: Session, user_id: int) -> list[ExamSession]:
+    rows = db.execute(
+        select(*_session_columns())
+        .where(exam_sessions_t.c.user_id == user_id)
+        .order_by(exam_sessions_t.c.started_at.desc())
+    ).all()
+    return [ExamSession(*row) for row in rows]
+
+
+def list_expired_in_progress(db: Session, user_id: int, now: datetime) -> list[ExamSession]:
+    rows = db.execute(
+        select(*_session_columns()).where(
+            exam_sessions_t.c.user_id == user_id,
+            exam_sessions_t.c.status == IN_PROGRESS,
+            exam_sessions_t.c.expires_at <= now,
+        )
+    ).all()
+    return [ExamSession(*row) for row in rows]
+
+
 def get_model_version_id(db: Session, name: str) -> int | None:
     return db.scalar(select(vision_model_versions_t.c.id).where(vision_model_versions_t.c.name == name).limit(1))
 
@@ -112,7 +249,7 @@ def add_exam_session(
     )
 
 
-def add_initial_vision_status(
+def add_initial_yolo_status(
     db: Session,
     session_id: str,
     model_version_id: int,
@@ -137,3 +274,73 @@ def add_initial_vision_status(
             session_id=session_id, seat_state=seat_state, health=health, occurred_at=checked_at
         )
     )
+
+
+def list_questions(db: Session, exam_id: int) -> list[Question]:
+    """문항 번호 순, 선택지는 라벨 순."""
+    q, o = exam_questions_t.c, exam_options_t.c
+    question_rows = db.execute(
+        select(q.id, q.question_no, q.stem, q.explanation, q.is_scored)
+        .where(q.exam_id == exam_id)
+        .order_by(q.question_no)
+    ).all()
+    option_rows = db.execute(
+        select(o.question_id, o.id, o.label, o.body, o.is_correct)
+        .join(exam_questions_t, q.id == o.question_id)
+        .where(q.exam_id == exam_id)
+        .order_by(o.question_id, o.label)
+    ).all()
+    options: dict[int, list[Option]] = {}
+    for question_id, *rest in option_rows:
+        options.setdefault(question_id, []).append(Option(*rest))
+    return [
+        Question(row.id, row.question_no, row.stem, row.explanation, row.is_scored, options.get(row.id, []))
+        for row in question_rows
+    ]
+
+
+def close_session(db: Session, session_id: str, status: str, ended_at: datetime) -> bool:
+    """IN_PROGRESS일 때만 닫는다. 1행을 바꿨을 때만 True. 제출과 시간 종료가 겹쳐도 채점은 한 번이다."""
+    result = db.execute(
+        update(exam_sessions_t)
+        .where(exam_sessions_t.c.id == session_id, exam_sessions_t.c.status == IN_PROGRESS)
+        .values(status=status, ended_at=ended_at)
+    )
+    return result.rowcount == 1
+
+
+def add_answers(db: Session, session_id: str, answers: list[StoredAnswer], submitted_at: datetime) -> None:
+    if not answers:
+        return
+    db.execute(
+        insert(exam_answers_t),
+        [
+            {
+                "session_id": session_id,
+                "question_id": a.question_id,
+                "option_ids": a.option_ids,
+                "is_correct": a.is_correct,
+                "submitted_at": submitted_at,
+            }
+            for a in answers
+        ],
+    )
+
+
+def set_score(db: Session, session_id: str, score: int, correct_count: int) -> None:
+    db.execute(
+        update(exam_sessions_t)
+        .where(exam_sessions_t.c.id == session_id)
+        .values(score=score, correct_count=correct_count)
+    )
+
+
+def remove_live_status(db: Session, session_id: str) -> None:
+    """종료된 세션은 관제 화면에서 빠진다. vision_events 이력은 남긴다."""
+    db.execute(delete(vision_live_status_t).where(vision_live_status_t.c.session_id == session_id))
+
+
+def list_answers(db: Session, session_id: str) -> dict[int, StoredAnswer]:
+    a = exam_answers_t.c
+    rows = db.execute(select(a.question_id, a.option_ids, a.is_correct).where(a.session_id == session_id)).all()
+    return {row.question_id: StoredAnswer(row.question_id, row.option_ids, row.is_correct) for row in rows}

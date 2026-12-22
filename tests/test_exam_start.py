@@ -1,4 +1,4 @@
-"""모의시험 응시 시작 API 테스트. 다른 도메인의 강의·수강·비전 테이블은 테스트 트랜잭션 안에서 만든다."""
+"""모의시험 응시 시작 API 테스트. 테이블은 tests/exam_schema.py가 테스트 트랜잭션 안에서 만든다."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -7,11 +7,16 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.domains.exam.errors import ExamErrorCode
-
-STUDENT, OTHER_STUDENT, NOT_ENROLLED = 10, 11, 12
-COURSE = 1
-EXAM, DRAFT_EXAM = 100, 101
-MODEL = "yolo-int8-v1"
+from tests.exam_schema import (
+    DRAFT_EXAM,
+    EXAM,
+    MODEL,
+    MODEL_ID,
+    NOT_ENROLLED,
+    OTHER_STUDENT,
+    STUDENT,
+    create_exam_tables,
+)
 
 
 def assert_error(response, error: ExamErrorCode) -> None:
@@ -20,38 +25,8 @@ def assert_error(response, error: ExamErrorCode) -> None:
 
 
 @pytest.fixture(autouse=True)
-def tables(db: Session) -> None:
-    for ddl in (
-        "CREATE TABLE enrollments (user_id BIGINT, course_id BIGINT, PRIMARY KEY (user_id, course_id))",
-        (
-            "CREATE TABLE exams (id BIGINT PRIMARY KEY, course_id BIGINT NOT NULL, time_limit_min INT NOT NULL,"
-            " status VARCHAR(20) NOT NULL DEFAULT 'DRAFT')"
-        ),
-        (
-            "CREATE TABLE exam_sessions (id VARCHAR(36) PRIMARY KEY, exam_id BIGINT NOT NULL, user_id BIGINT NOT NULL,"
-            " status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS', started_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
-            " expires_at TIMESTAMPTZ NOT NULL)"
-        ),
-        (
-            "CREATE UNIQUE INDEX uq_exam_sessions_in_progress ON exam_sessions (exam_id, user_id)"
-            " WHERE status = 'IN_PROGRESS'"
-        ),
-        "CREATE TABLE vision_model_versions (id BIGINT PRIMARY KEY, name VARCHAR(100) NOT NULL)",
-        (
-            "CREATE TABLE vision_live_status (session_id VARCHAR(36) PRIMARY KEY, model_version_id BIGINT NULL,"
-            " seat_state VARCHAR(20) NOT NULL, health VARCHAR(30) NOT NULL, last_inference_at TIMESTAMPTZ NULL,"
-            " last_heartbeat_at TIMESTAMPTZ NULL)"
-        ),
-        (
-            "CREATE TABLE vision_events (id BIGSERIAL PRIMARY KEY, session_id VARCHAR(36) NOT NULL,"
-            " seat_state VARCHAR(20) NOT NULL, health VARCHAR(30) NOT NULL, occurred_at TIMESTAMPTZ NOT NULL)"
-        ),
-        f"INSERT INTO enrollments VALUES ({STUDENT}, {COURSE}), ({OTHER_STUDENT}, {COURSE})",
-        f"INSERT INTO exams VALUES ({EXAM}, {COURSE}, 130, 'PUBLISHED'), ({DRAFT_EXAM}, {COURSE}, 130, 'DRAFT')",
-        f"INSERT INTO vision_model_versions VALUES (7, '{MODEL}')",
-    ):
-        db.execute(text(ddl))
-    db.commit()
+def tables(db: Session, answer_store) -> None:
+    create_exam_tables(db)
 
 
 def camera_check(**overrides) -> dict:
@@ -72,7 +47,7 @@ def _session_count(db: Session) -> int:
     return db.execute(text("SELECT count(*) FROM exam_sessions")).scalar_one()
 
 
-def test_start_creates_session_and_initial_vision_status(client, login, db) -> None:
+def test_start_creates_session_and_initial_yolo_status(client, login, db) -> None:
     login(STUDENT)
     res = start(client)
 
@@ -93,7 +68,7 @@ def test_start_creates_session_and_initial_vision_status(client, login, db) -> N
              " WHERE session_id = :i"),
         {"i": body["session_id"]},
     ).one()
-    assert tuple(live) == (7, "SEATED", "OK", True)
+    assert tuple(live) == (MODEL_ID, "SEATED", "OK", True)
     events = db.execute(
         text("SELECT seat_state, health FROM vision_events WHERE session_id = :i"), {"i": body["session_id"]}
     ).all()
