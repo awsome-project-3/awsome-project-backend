@@ -35,9 +35,13 @@ CURRICULUM: list[tuple[int, str, list[str]]] = [
     ]),
 ]
 
+DEV_ADMIN_EMAIL = "admin@example.com"
+DEV_INSTRUCTOR_EMAIL = "instructor@example.com"
+
+# (역할, 이메일, 닉네임). password_hash가 Argon2id 해시가 아니므로 로그인 불가한 데이터 등록용 계정
 DEV_USERS = [
-    ("ADMIN", "admin", "관리자"),
-    ("INSTRUCTOR", "instructor", "강사"),
+    ("ADMIN", DEV_ADMIN_EMAIL, "관리자"),
+    ("INSTRUCTOR", DEV_INSTRUCTOR_EMAIL, "강사"),
 ]
 
 
@@ -48,14 +52,14 @@ def seed_dev(session: Session, course_code: str = "AWS-SAA") -> int:
             text("INSERT INTO roles (code, name) VALUES (:c, :n) ON CONFLICT (code) DO NOTHING"),
             {"c": code, "n": name},
         )
-    for role, login, name in DEV_USERS:
+    for role, email, nickname in DEV_USERS:
         session.execute(
             text(
-                "INSERT INTO users (role_id, login_id, password_hash, display_name) "
-                "SELECT id, :login, 'dev-only-not-a-hash', :name FROM roles WHERE code = :role "
-                "ON CONFLICT (login_id) DO NOTHING"
+                "INSERT INTO users (role_id, email, password_hash, nickname) "
+                "SELECT id, :email, 'dev-only-not-a-hash', :nickname FROM roles WHERE code = :role "
+                "ON CONFLICT (email) DO NOTHING"
             ),
-            {"login": login, "name": name, "role": role},
+            {"email": email, "nickname": nickname, "role": role},
         )
     course_id = session.execute(text("SELECT id FROM courses WHERE code = :c"), {"c": course_code}).scalar()
     if course_id is None:
@@ -63,9 +67,9 @@ def seed_dev(session: Session, course_code: str = "AWS-SAA") -> int:
             text(
                 "INSERT INTO courses (instructor_id, code, title) "
                 "SELECT id, :code, 'AWS Certified Solutions Architect - Associate' FROM users "
-                "WHERE login_id = 'instructor' RETURNING id"
+                "WHERE email = :instructor RETURNING id"
             ),
-            {"code": course_code},
+            {"code": course_code, "instructor": DEV_INSTRUCTOR_EMAIL},
         ).scalar_one()
         for chapter_no, title, sections in CURRICULUM:
             chapter_id = session.execute(

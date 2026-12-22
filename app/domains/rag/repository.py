@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.domains.rag.models import ChunkEmbedding, Document, DocumentChunk, DocumentVersion, ProcessingRun
 
-users_t = table("users", column("id"), column("role_id"), column("login_id"), column("status"))
+users_t = table("users", column("id"), column("role_id"), column("email"), column("status"))
 roles_t = table("roles", column("id"), column("code"))
 courses_t = table("courses", column("id"), column("code"))
 chapters_t = table("chapters", column("id"), column("course_id"), column("chapter_no"))
@@ -30,11 +30,11 @@ class UserInfo:
     status: str
 
 
-def get_user_by_login(session: Session, login_id: str) -> UserInfo | None:
+def get_user_by_email(session: Session, email: str) -> UserInfo | None:
     row = session.execute(
         select(users_t.c.id, roles_t.c.code, users_t.c.status)
         .join(roles_t, roles_t.c.id == users_t.c.role_id)
-        .where(users_t.c.login_id == login_id)
+        .where(users_t.c.email == email.strip().lower())
     ).first()
     return UserInfo(row[0], row[1], row[2]) if row else None
 
