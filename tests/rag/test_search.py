@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import Settings
+from app.core.rag_config import Settings
 from app.domains.rag.pipeline.embedding import EmbeddingError, HashEmbedder
 from app.domains.rag.pipeline.html_doc import clean_html
 from app.domains.rag.pipeline.storage import LocalStorage
