@@ -1,15 +1,17 @@
 # 학습 진도(learning) 설계 결정
 
-학습하기 화면의 섹션 완료와 진도율을 DB에 저장한다. 강의 목차·본문 조회는 `content` 도메인이 담당한다.
+수강 신청과 학습하기 화면의 섹션 완료·진도율을 DB에 저장한다. 강의 목차·본문 조회는 `content` 도메인이 담당한다.
 
 ## API
 
 | 메서드 | 경로 | 용도 | 권한 |
 | --- | --- | --- | --- |
+| `POST` | `/api/courses/{course_id}/enrollment` | 수강 신청. 201과 수강 정보(`EnrollmentOut`) 반환 | 학생 |
+| `GET` | `/api/enrollments/me` | 로그인한 수강생이 신청한 강의 목록(`MyEnrollmentsOut`) | 학생 |
 | `GET` | `/api/courses/{course_id}/progress` | 로그인한 수강생의 강의별 진도 조회 | 학생, 수강 등록 필수 |
 | `POST` | `/api/sections/{section_id}/completion` | 섹션 완료 기록 후 갱신된 강의 진도 반환 | 학생, 수강 등록 필수 |
 
-두 API 모두 같은 응답(`CourseProgressOut`)을 반환한다.
+진도 조회·섹션 완료 API는 같은 응답(`CourseProgressOut`)을 반환한다.
 
 | 필드 | 설명 |
 | --- | --- |
@@ -21,6 +23,19 @@
 | `current_section_id` | 현재 섹션. 학습 순서상 첫 미완료 섹션. 모두 완료했으면 `null` |
 | `total_chapters`, `completed_chapter_ids` | 강의 전체 단원 수, 완료한 단원 ID 목록 |
 | `percent` | 진도율(%). 완료 섹션 수 / 전체 섹션 수를 반올림한 정수. 프론트 `Math.round`와 같은 결과 |
+
+## 수강 신청·내 수강 목록
+
+| 항목 | 결정 |
+| --- | --- |
+| 신청 대상 | `courses.status = 'ACTIVE'`인 강의만. 없는 강의와 ACTIVE가 아닌 강의는 구분하지 않고 `LEARNING_COURSE_NOT_FOUND`(404) |
+| 중복 신청 | `LEARNING_ALREADY_ENROLLED`(409). `INSERT ... ON CONFLICT DO NOTHING RETURNING`으로 동시 요청에도 수강 행은 하나 |
+| 신청 후 | `enrollments`에 `IN_PROGRESS`로 저장. 바로 목차·본문(`content`)·진도·튜터 API 사용 가능 |
+| 수강 취소 | 지원하지 않음 |
+| 비활성 강의 | 이미 수강 중인 학생은 강의가 ACTIVE가 아니게 돼도 목차·본문·진도를 계속 볼 수 있음. 새 신청만 막음 |
+| 내 수강 목록 | 본인 `enrollments`만 최근 신청 순. 강의 코드·이름, 신청 시각, 수강 상태·완료 시각, 전체·완료 섹션 수, 진도율 포함. 진도율 계산은 진도 조회 API와 같음 |
+
+`EnrollmentOut`의 `course_id`, `course_code`, `course_title`은 목차 API(`CourseChaptersOut`)와 같은 이름이다.
 
 ## 진도 규칙
 
@@ -44,15 +59,16 @@
 
 | 코드 | HTTP | 발생 조건 |
 | --- | --- | --- |
-| `LEARNING_COURSE_NOT_FOUND` | 404 | 진도 조회 시 강의가 없음 |
+| `LEARNING_COURSE_NOT_FOUND` | 404 | 진도 조회 시 강의가 없음. 수강 신청 시 강의가 없거나 ACTIVE가 아님 |
 | `LEARNING_SECTION_NOT_FOUND` | 404 | 섹션 완료 시 섹션이 없음 |
 | `LEARNING_NOT_ENROLLED` | 403 | 수강 등록하지 않은 강의의 진도 조회·섹션 완료 |
 | `LEARNING_SECTION_LOCKED` | 403 | 잠긴 섹션(현재 섹션 이후)의 완료 요청 |
+| `LEARNING_ALREADY_ENROLLED` | 409 | 이미 수강 신청한 강의를 다시 신청 |
 | `AUTH_STUDENT_REQUIRED` | 403 | 강사·관리자가 호출 |
 
 ## 테이블
 
-`courses`, `chapters`, `sections`, `enrollments`는 다른 도메인의 테이블이라 ORM 모델을 import하지 않고 경량 테이블 참조로 읽는다. `section_completions`, `chapter_progress`, `enrollments`의 `status`·`completed_at`은 이 도메인이 쓴다.
+`courses`, `chapters`, `sections`, `enrollments`는 다른 도메인의 테이블이라 ORM 모델을 import하지 않고 경량 테이블 참조로 읽는다. `enrollments`(수강 신청), `section_completions`, `chapter_progress`는 이 도메인이 쓴다.
 
 `enrollments.status`·`completed_at`은 마이그레이션 `0004_enrollment_completion`으로 추가한다.
 
@@ -65,4 +81,5 @@
 
 ## 후속 범위
 
-- 수강 강의 목록 API(`GET /api/enrollments/me`). 프론트는 현재 `VITE_STUDY_COURSE_IDS` 환경 변수 사용
+- 프론트의 `VITE_STUDY_COURSE_IDS` 환경 변수를 `GET /api/enrollments/me`로 교체
+- 신청 가능한 전체 강의 목록 API(수강 신청 화면용)
