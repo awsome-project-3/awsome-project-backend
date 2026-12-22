@@ -14,6 +14,8 @@
 | 필드 | 설명 |
 | --- | --- |
 | `course_id` | 강의 ID |
+| `status` | 수강 상태. `IN_PROGRESS`(수강 중), `COMPLETED`(강의의 모든 단원 완료) |
+| `completed_at` | 수강 완료 시각. `COMPLETED`일 때만 값이 있음 |
 | `total_sections`, `completed_sections` | 강의 전체 섹션 수, 완료한 섹션 수 |
 | `completed_section_ids` | 완료한 섹션 ID 목록(학습 순서) |
 | `current_section_id` | 현재 섹션. 학습 순서상 첫 미완료 섹션. 모두 완료했으면 `null` |
@@ -28,7 +30,8 @@
 | 섹션 완료 저장 | `section_completions`에 저장. 이미 완료한 섹션을 다시 요청하면 기록을 바꾸지 않고 현재 진도 반환(200). 처음 완료한 시각 유지 |
 | 완료 취소 | 지원하지 않음 |
 | 단원 진도 | 단원의 섹션을 처음 완료하면 `chapter_progress`에 `IN_PROGRESS` 생성. 단원의 모든 섹션을 완료하면 `COMPLETED`와 `completed_at` 기록 |
-| 동시 요청 | 단원 진도 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 남은 섹션 수를 확인. 같은 단원의 마지막 섹션들이 동시에 완료돼도 단원 완료를 놓치지 않음 |
+| 수강 완료 | `enrollments.status` 기본값 `IN_PROGRESS`. 강의의 모든 단원을 완료하면 `COMPLETED`와 `completed_at` 기록. 이후 복습으로 섹션을 다시 완료해도 완료 시각 유지 |
+| 동시 요청 | 섹션 완료 처리 시작 시 수강 행을 `SELECT ... FOR UPDATE`로 잠가 같은 학생·강의의 요청을 하나씩 처리. 동시에 완료돼도 단원 완료·수강 완료를 놓치지 않음 |
 | 학습 순서 | 단원 번호, 섹션 순서(`chapters.chapter_no`, `sections.sort_order`) |
 | 섹션 잠금 | 학습 가능한 섹션은 완료한 섹션과 현재 섹션뿐. 예시로 3.3이 현재 섹션이면 3.4 이후는 잠김. 완료한 이전 섹션은 다시 볼 수 있음(복습) |
 | 잠금 적용 위치 | 섹션 완료 API는 `LEARNING_SECTION_LOCKED` 반환. 목차 API(`content`)는 섹션마다 `locked` 표시, 본문 API는 `CONTENT_SECTION_LOCKED` 반환. 규칙은 `learning.service.accessible_section_ids` 하나로 관리 |
@@ -49,7 +52,16 @@
 
 ## 테이블
 
-`courses`, `chapters`, `sections`, `enrollments`는 다른 도메인의 테이블이라 ORM 모델을 import하지 않고 경량 테이블 참조로 읽는다. `section_completions`, `chapter_progress`는 이 도메인이 쓴다.
+`courses`, `chapters`, `sections`, `enrollments`는 다른 도메인의 테이블이라 ORM 모델을 import하지 않고 경량 테이블 참조로 읽는다. `section_completions`, `chapter_progress`, `enrollments`의 `status`·`completed_at`은 이 도메인이 쓴다.
+
+`enrollments.status`·`completed_at`은 마이그레이션 `0004_enrollment_completion`으로 추가한다.
+
+| 제약 | 내용 |
+| --- | --- |
+| `ck_enrollments_status` | `status IN ('IN_PROGRESS', 'COMPLETED')` |
+| `ck_enrollments_completed_at` | `COMPLETED`일 때만 `completed_at` 값 있음 |
+
+마이그레이션은 이미 강의의 모든 섹션을 완료한 수강을 마지막 섹션 완료 시각으로 `COMPLETED` 처리한다.
 
 ## 후속 범위
 
