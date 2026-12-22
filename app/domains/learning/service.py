@@ -5,6 +5,7 @@
 - 수강(enrollments)은 강의의 모든 단원을 완료하면 COMPLETED가 되고 완료 시각을 기록한다. 기본값은 IN_PROGRESS.
 - 섹션 완료는 취소하지 않는다. 같은 섹션을 다시 완료해도 결과는 같다.
 - 섹션은 순서대로 연다. 학습 가능한 섹션은 완료한 섹션과 현재 섹션(학습 순서상 첫 미완료 섹션)이다.
+- 수강 신청은 학생 본인만, ACTIVE 강의만 할 수 있다. 같은 강의를 다시 신청하면 409.
 - 역할 검사(학생만)는 라우터의 require_student가 한다. 여기서는 수강 등록을 확인한다.
 """
 
@@ -13,12 +14,21 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import AppException
 from app.domains.learning import repository
 from app.domains.learning.errors import LearningErrorCode
-from app.domains.learning.schemas import CourseProgressOut
+from app.domains.learning.schemas import (
+    CourseProgressOut,
+    EnrollmentOut,
+    MyEnrollmentsOut,
+)
 
 
 def _current_section_id(section_ids: list[int], completed: set[int]) -> int | None:
     """학습 순서상 첫 미완료 섹션. 모두 완료했으면 None."""
     return next((section_id for section_id in section_ids if section_id not in completed), None)
+
+
+def _percent(completed: int, total: int) -> int:
+    # 프론트 Math.round와 같게 0.5는 올림
+    return int(completed * 100 / total + 0.5) if total else 0
 
 
 def _accessible(row: repository.CourseProgressRow) -> set[int]:
@@ -54,8 +64,7 @@ def _progress(db: Session, user_id: int, course_id: int) -> CourseProgressOut:
         current_section_id=_current_section_id(row.section_ids, set(row.completed_section_ids)),
         total_chapters=row.total_chapters,
         completed_chapter_ids=row.completed_chapter_ids,
-        # 프론트 Math.round와 같게 0.5는 올림
-        percent=int(completed * 100 / total + 0.5) if total else 0,
+        percent=_percent(completed, total),
     )
 
 
@@ -86,3 +95,32 @@ def complete_section(db: Session, user_id: int, section_id: int) -> CourseProgre
         repository.mark_enrollment_completed(db, user_id, location.course_id)
     db.commit()
     return _progress(db, user_id, location.course_id)
+
+
+def _enrollment_out(row: repository.MyEnrollmentRow) -> EnrollmentOut:
+    return EnrollmentOut(
+        course_id=row.course_id,
+        course_code=row.course_code,
+        course_title=row.course_title,
+        enrolled_at=row.enrolled_at,
+        status=row.status,
+        completed_at=row.completed_at,
+        total_sections=row.total_sections,
+        completed_sections=row.completed_sections,
+        percent=_percent(row.completed_sections, row.total_sections),
+    )
+
+
+def enroll(db: Session, user_id: int, course_id: int) -> EnrollmentOut:
+    # 없는 강의와 신청을 받지 않는 강의(ACTIVE 아님)는 구분하지 않는다
+    if repository.get_course_status(db, course_id) != repository.COURSE_ACTIVE:
+        raise AppException(LearningErrorCode.LEARNING_COURSE_NOT_FOUND)
+    if not repository.add_enrollment(db, user_id, course_id):
+        raise AppException(LearningErrorCode.LEARNING_ALREADY_ENROLLED)
+    db.commit()
+    (row,) = repository.list_my_enrollments(db, user_id, course_id)
+    return _enrollment_out(row)
+
+
+def list_my_enrollments(db: Session, user_id: int) -> MyEnrollmentsOut:
+    return MyEnrollmentsOut(items=[_enrollment_out(row) for row in repository.list_my_enrollments(db, user_id)])

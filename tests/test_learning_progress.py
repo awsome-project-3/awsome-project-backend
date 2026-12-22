@@ -1,4 +1,4 @@
-"""학습 진도 API 테스트. 다른 도메인의 커리큘럼·수강 테이블은 테스트 트랜잭션 안에서 만든다."""
+"""수강·학습 진도 API 테스트. 다른 도메인의 커리큘럼·수강 테이블은 테스트 트랜잭션 안에서 만든다."""
 
 import pytest
 from sqlalchemy import text
@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.domains.learning.errors import LearningErrorCode
 
 STUDENT, OTHER_STUDENT = 10, 11
-COURSE, OTHER_COURSE = 1, 2
+COURSE, OTHER_COURSE, CLOSED_COURSE = 1, 2, 3
 # 단원 1: 섹션 101, 102 / 단원 2: 섹션 201 / 다른 강의 단원 9: 섹션 901
 CHAPTER1, CHAPTER2, OTHER_CHAPTER = 11, 12, 19
 
@@ -20,11 +20,12 @@ def assert_error(response, error: LearningErrorCode) -> None:
 @pytest.fixture(autouse=True)
 def curriculum(db: Session) -> None:
     for ddl in (
-        "CREATE TABLE courses (id BIGINT PRIMARY KEY)",
+        "CREATE TABLE courses (id BIGINT PRIMARY KEY, code VARCHAR(30) NOT NULL, title VARCHAR(100) NOT NULL,"
+        " status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE')",
         "CREATE TABLE chapters (id BIGINT PRIMARY KEY, course_id BIGINT NOT NULL, chapter_no INT NOT NULL)",
         "CREATE TABLE sections (id BIGINT PRIMARY KEY, chapter_id BIGINT NOT NULL, sort_order INT NOT NULL)",
         "CREATE TABLE enrollments (user_id BIGINT, course_id BIGINT,"
-        " status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS', completed_at TIMESTAMPTZ NULL,"
+        " enrolled_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS', completed_at TIMESTAMPTZ NULL,"
         " PRIMARY KEY (user_id, course_id),"
         " CHECK ((status = 'COMPLETED') = (completed_at IS NOT NULL)))",
         "CREATE TABLE section_completions (user_id BIGINT, section_id BIGINT,"
@@ -32,7 +33,8 @@ def curriculum(db: Session) -> None:
         "CREATE TABLE chapter_progress (user_id BIGINT, chapter_id BIGINT,"
         " status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS', started_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
         " completed_at TIMESTAMPTZ NULL, PRIMARY KEY (user_id, chapter_id))",
-        f"INSERT INTO courses VALUES ({COURSE}), ({OTHER_COURSE})",
+        f"INSERT INTO courses VALUES ({COURSE}, 'AWS-SAA', '강의 1', 'ACTIVE'), ({OTHER_COURSE}, 'OTHER', '강의 2', 'ACTIVE'),"
+        f" ({CLOSED_COURSE}, 'CLOSED', '강의 3', 'INACTIVE')",
         # 단원 2를 먼저 넣어 ID 순서가 아닌 단원 번호·섹션 순서로 정렬하는지 확인
         f"INSERT INTO chapters VALUES ({CHAPTER2}, {COURSE}, 2), ({CHAPTER1}, {COURSE}, 1), ({OTHER_CHAPTER}, {OTHER_COURSE}, 1)",
         f"INSERT INTO sections VALUES (201, {CHAPTER2}, 1), (102, {CHAPTER1}, 2), (101, {CHAPTER1}, 1), (901, {OTHER_CHAPTER}, 1)",
@@ -162,3 +164,70 @@ def test_only_students_can_use_progress(client, login, role) -> None:
     for res in (client.get(f"/api/courses/{COURSE}/progress"), client.post("/api/sections/101/completion")):
         assert res.status_code == 403
         assert res.json()["code"] == "AUTH_STUDENT_REQUIRED"
+
+
+# ---------------------------------------------------------------- 수강 신청·내 수강 목록
+
+
+def test_my_enrollments_lists_only_own_courses(client, login) -> None:
+    login(STUDENT)
+    client.post("/api/sections/101/completion")
+    res = client.get("/api/enrollments/me")
+    assert res.status_code == 200
+    (item,) = res.json()["items"]
+    assert item.pop("enrolled_at")
+    assert item == {
+        "course_id": COURSE,
+        "course_code": "AWS-SAA",
+        "course_title": "강의 1",
+        "status": "IN_PROGRESS",
+        "completed_at": None,
+        "total_sections": 3,
+        "completed_sections": 1,
+        "percent": 33,
+    }
+    login(OTHER_STUDENT)
+    assert client.get("/api/enrollments/me").json()["items"][0]["completed_sections"] == 0
+
+
+def test_my_enrollments_empty(client, login) -> None:
+    login(99)
+    assert client.get("/api/enrollments/me").json() == {"items": []}
+
+
+def test_enroll_then_progress_is_available(client, login, db) -> None:
+    login(STUDENT)
+    assert_error(client.get(f"/api/courses/{OTHER_COURSE}/progress"), LearningErrorCode.LEARNING_NOT_ENROLLED)
+
+    res = client.post(f"/api/courses/{OTHER_COURSE}/enrollment")
+    assert res.status_code == 201
+    body = res.json()
+    assert body["course_id"] == OTHER_COURSE and body["status"] == "IN_PROGRESS"
+    assert body["total_sections"] == 1 and body["percent"] == 0
+
+    assert client.get(f"/api/courses/{OTHER_COURSE}/progress").json()["current_section_id"] == 901
+    assert client.post("/api/sections/901/completion").status_code == 200
+    # 최근 신청 순
+    assert [i["course_id"] for i in client.get("/api/enrollments/me").json()["items"]] == [OTHER_COURSE, COURSE]
+
+
+def test_enroll_twice_is_rejected(client, login, db) -> None:
+    login(STUDENT)
+    assert_error(client.post(f"/api/courses/{COURSE}/enrollment"), LearningErrorCode.LEARNING_ALREADY_ENROLLED)
+    assert db.execute(text(f"SELECT count(*) FROM enrollments WHERE user_id={STUDENT}")).scalar_one() == 1
+
+
+@pytest.mark.parametrize("course_id", [999, CLOSED_COURSE])
+def test_enroll_unknown_or_closed_course_returns_404(client, login, db, course_id) -> None:
+    login(STUDENT)
+    assert_error(client.post(f"/api/courses/{course_id}/enrollment"), LearningErrorCode.LEARNING_COURSE_NOT_FOUND)
+    assert db.execute(text(f"SELECT count(*) FROM enrollments WHERE course_id={course_id}")).scalar_one() == 0
+
+
+@pytest.mark.parametrize("role", ["INSTRUCTOR", "ADMIN"])
+def test_only_students_can_enroll(client, login, db, role) -> None:
+    login(STUDENT, role)
+    for res in (client.post(f"/api/courses/{OTHER_COURSE}/enrollment"), client.get("/api/enrollments/me")):
+        assert res.status_code == 403
+        assert res.json()["code"] == "AUTH_STUDENT_REQUIRED"
+    assert db.execute(text(f"SELECT count(*) FROM enrollments WHERE course_id={OTHER_COURSE}")).scalar_one() == 0

@@ -11,11 +11,16 @@ from sqlalchemy import column, exists, func, select, table, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-courses_t = table("courses", column("id"))
+courses_t = table("courses", column("id"), column("code"), column("title"), column("status"))
 chapters_t = table("chapters", column("id"), column("course_id"), column("chapter_no"))
 sections_t = table("sections", column("id"), column("chapter_id"), column("sort_order"))
 enrollments_t = table(
-    "enrollments", column("user_id"), column("course_id"), column("status"), column("completed_at")
+    "enrollments",
+    column("user_id"),
+    column("course_id"),
+    column("enrolled_at"),
+    column("status"),
+    column("completed_at"),
 )
 section_completions_t = table("section_completions", column("user_id"), column("section_id"))
 chapter_progress_t = table(
@@ -25,6 +30,8 @@ chapter_progress_t = table(
 # 단원 진도와 수강 상태가 같은 값을 쓴다
 IN_PROGRESS = "IN_PROGRESS"
 COMPLETED = "COMPLETED"
+# 수강 신청을 받는 강의 상태
+COURSE_ACTIVE = "ACTIVE"
 
 
 @dataclass(frozen=True)
@@ -48,8 +55,77 @@ class CourseProgressRow:
     completed_chapter_ids: list[int]
 
 
+@dataclass(frozen=True)
+class MyEnrollmentRow:
+    course_id: int
+    course_code: str
+    course_title: str
+    enrolled_at: datetime
+    status: str
+    completed_at: datetime | None
+    total_sections: int
+    completed_sections: int
+
+
 def course_exists(db: Session, course_id: int) -> bool:
     return bool(db.scalar(select(exists().where(courses_t.c.id == course_id))))
+
+
+def get_course_status(db: Session, course_id: int) -> str | None:
+    """강의 상태. 강의가 없으면 None."""
+    return db.scalar(select(courses_t.c.status).where(courses_t.c.id == course_id))
+
+
+def add_enrollment(db: Session, user_id: int, course_id: int) -> bool:
+    """수강 행을 만든다. 이미 수강 중이면 아무것도 하지 않고 False를 돌려준다."""
+    # rowcount는 드라이버에 따라 -1이 나올 수 있어 RETURNING으로 판단
+    created = db.execute(
+        insert(enrollments_t)
+        .values(user_id=user_id, course_id=course_id)
+        .on_conflict_do_nothing(index_elements=["user_id", "course_id"])
+        .returning(enrollments_t.c.user_id)
+    ).first()
+    return created is not None
+
+
+def list_my_enrollments(db: Session, user_id: int, course_id: int | None = None) -> list[MyEnrollmentRow]:
+    """학생의 수강 목록과 강의별 섹션 진도. 최근 신청 순. course_id를 주면 그 강의만."""
+    total = (
+        select(func.count())
+        .select_from(sections_t)
+        .join(chapters_t, chapters_t.c.id == sections_t.c.chapter_id)
+        .where(chapters_t.c.course_id == enrollments_t.c.course_id)
+        .scalar_subquery()
+    )
+    completed = (
+        select(func.count())
+        .select_from(section_completions_t)
+        .join(sections_t, sections_t.c.id == section_completions_t.c.section_id)
+        .join(chapters_t, chapters_t.c.id == sections_t.c.chapter_id)
+        .where(
+            section_completions_t.c.user_id == user_id,
+            chapters_t.c.course_id == enrollments_t.c.course_id,
+        )
+        .scalar_subquery()
+    )
+    stmt = (
+        select(
+            courses_t.c.id,
+            courses_t.c.code,
+            courses_t.c.title,
+            enrollments_t.c.enrolled_at,
+            enrollments_t.c.status,
+            enrollments_t.c.completed_at,
+            total,
+            completed,
+        )
+        .join(courses_t, courses_t.c.id == enrollments_t.c.course_id)
+        .where(enrollments_t.c.user_id == user_id)
+        .order_by(enrollments_t.c.enrolled_at.desc(), courses_t.c.id)
+    )
+    if course_id is not None:
+        stmt = stmt.where(enrollments_t.c.course_id == course_id)
+    return [MyEnrollmentRow(*row) for row in db.execute(stmt).all()]
 
 
 def get_enrollment(db: Session, user_id: int, course_id: int, *, lock: bool = False) -> Enrollment | None:
