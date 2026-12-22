@@ -11,6 +11,7 @@ KST = timezone(timedelta(hours=9))
 
 # 다른 도메인의 테이블. 해당 도메인에 공개 서비스가 생기면 교체
 _enrollments = table("enrollments", column("user_id"), column("course_id"))
+_sections = table("sections", column("id"), column("chapter_id"))
 _exam_sessions = table(
     "exam_sessions",
     column("id"),
@@ -41,6 +42,10 @@ def get_active_exam_session_id(db: Session, user_id: int) -> str | None:
         )
         .limit(1)
     )
+
+
+def get_chapter_id(db: Session, section_id: int) -> int | None:
+    return db.scalar(select(_sections.c.chapter_id).where(_sections.c.id == section_id))
 
 
 def get_thread(db: Session, thread_id: str) -> TutorThread | None:
@@ -89,6 +94,17 @@ def add_message(db: Session, message: TutorMessage) -> TutorMessage:
     db.add(message)
     db.flush()
     return message
+
+
+def get_cited_message_ids(db: Session, thread_id: str) -> set[int]:
+    """학습 자료를 인용한 답변의 ID."""
+    return set(
+        db.scalars(
+            select(MessageCitation.message_id)
+            .join(TutorMessage, TutorMessage.id == MessageCitation.message_id)
+            .where(TutorMessage.thread_id == thread_id)
+        )
+    )
 
 
 def add_citations(db: Session, citations: list[MessageCitation]) -> None:

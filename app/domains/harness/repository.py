@@ -1,5 +1,7 @@
 """Database access for the harness domain."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import func, select
@@ -16,8 +18,27 @@ from app.domains.harness.models import (
 )
 
 
+@dataclass(frozen=True)
+class BlockRow:
+    event_id: int
+    rule_code: str
+    report_id: int | None
+
+
 def get_event(db: Session, event_id: int) -> HarnessEvent | None:
     return db.get(HarnessEvent, event_id)
+
+
+def get_blocks(db: Session, request_ids: Sequence[str]) -> dict[str, BlockRow]:
+    rows = db.execute(
+        select(
+            HarnessEvent.request_id, HarnessEvent.id, HarnessRule.rule_code, BlockReport.id
+        )
+        .join(HarnessRule, HarnessRule.id == HarnessEvent.rule_id)
+        .outerjoin(BlockReport, BlockReport.event_id == HarnessEvent.id)
+        .where(HarnessEvent.request_id.in_(request_ids))
+    )
+    return {request_id: BlockRow(*values) for request_id, *values in rows}
 
 
 def get_report(db: Session, report_id: int) -> BlockReport | None:

@@ -12,7 +12,6 @@ from app.db.session import get_db
 from app.domains.tutor import service
 from app.domains.tutor.errors import TutorErrorCode
 from app.domains.tutor.schemas import (
-    AnswerResponse,
     ConversationCreate,
     ConversationResponse,
     MessageCreate,
@@ -60,12 +59,13 @@ def start_conversation(
     responses=OWN_CONVERSATION
     | {
         400: {"description": "강의·단원·섹션 소속 불일치 또는 HTTPS 필요"},
+        403: {"description": "수강생이 아니거나 본인의 대화가 아님 또는 잠긴 섹션"},
         503: {"description": "모델 호출·자료 검색 실패 또는 인증 서비스 사용 불가"},
     },
 )
 async def send_message(
     conversation_id: UUID, payload: MessageCreate, user: Student, db: Db
-) -> AnswerResponse:
+) -> MessageResponse:
     return await service.send_message(db, user, str(conversation_id), payload)
 
 
@@ -75,7 +75,4 @@ async def send_message(
     responses=OWN_CONVERSATION,
 )
 def list_messages(conversation_id: UUID, user: Student, db: Db) -> list[MessageResponse]:
-    return [
-        MessageResponse.model_validate(message)
-        for message in service.list_messages(db, user, str(conversation_id))
-    ]
+    return service.list_messages(db, user, str(conversation_id))

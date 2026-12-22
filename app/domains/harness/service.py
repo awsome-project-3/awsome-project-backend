@@ -1,5 +1,7 @@
 """Business rules for the harness domain."""
 
+from collections.abc import Sequence
+
 from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -15,6 +17,7 @@ from app.domains.harness.models import (
     HarnessRule,
     HarnessRuleChange,
 )
+from app.domains.harness.repository import BlockRow
 from app.domains.harness.schemas import (
     AnswerThreshold,
     BlockReportCreate,
@@ -37,6 +40,11 @@ THRESHOLDS: dict[str, type[RuleThreshold] | None] = {
     "TOKEN-LIMIT": TokenThreshold,
     "DAILY-LIMIT": RuleThreshold,
 }
+
+
+def get_blocks(db: Session, request_ids: Sequence[str]) -> dict[str, BlockRow]:
+    """요청 ID별 차단 정보. 튜터가 대화 기록을 보여줄 때 사용."""
+    return repository.get_blocks(db, request_ids) if request_ids else {}
 
 
 def create_block_report(

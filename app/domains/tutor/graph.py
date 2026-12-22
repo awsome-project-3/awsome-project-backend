@@ -1,6 +1,5 @@
 """튜터 질의응답 그래프: 질문 검사 → 자료 검색 → 답변 생성."""
 
-import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -31,6 +30,9 @@ MAX_STEPS = 10
 class SearchUnavailable(Exception):
     """학습 자료와 AWS 문서 검색이 모두 실패."""
 
+# 화면과 출처 판별에서 근거 목록을 찾는 기준
+SOURCES_HEADING = "\n\n**참고 자료**\n"
+
 
 @dataclass(frozen=True)
 class Source:
@@ -46,7 +48,6 @@ class TutorContext:
     db: Session
     harness: HarnessContext
     chapter_id: int
-    section_id: int
 
 
 class TutorState(TypedDict, total=False):
@@ -65,48 +66,50 @@ def _check(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
 
 async def _search(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
     context = runtime.context
-    results = await asyncio.gather(
-        search_materials(
+    materials = None
+    try:
+        materials = await search_materials(
             context.harness.user_id,
             context.harness.course_id,
             context.chapter_id,
-            context.section_id,
             state["question"],
-        ),
-        search_aws_docs(state["question"], AWS_DOCS_LIMIT),
-        return_exceptions=True,
-    )
-    for result in results:
-        if isinstance(result, (MaterialsError, AwsDocsError)):
-            logger.warning(
-                "tutor_search_failed request_id=%s error=%r",
-                context.harness.request_id,
-                result,
-            )
-        elif isinstance(result, BaseException):
-            raise result
+        )
+    except MaterialsError as error:
+        _log_search_failure(context, error)
+    if materials:
+        return {
+            "sources": [
+                Source(
+                    title=f"{item.title} - {item.heading}" if item.heading else item.title,
+                    content=item.content,
+                    url=item.source_url,
+                    chunk_id=item.chunk_id,
+                    score=item.score,
+                )
+                for item in materials
+            ]
+        }
 
-    materials, documents = results
-    if isinstance(materials, MaterialsError) and isinstance(documents, AwsDocsError):
-        raise SearchUnavailable
-    sources = []
-    if not isinstance(materials, MaterialsError):
-        sources += [
-            Source(
-                title=f"{item.title} - {item.heading}" if item.heading else item.title,
-                content=item.content,
-                url=item.source_url,
-                chunk_id=item.chunk_id,
-                score=item.score,
-            )
-            for item in materials
-        ]
-    if not isinstance(documents, AwsDocsError):
-        sources += [
+    # 질문마다 약 3초가 걸려 학습 자료에 근거가 없을 때만 검색
+    try:
+        documents = await search_aws_docs(state["question"], AWS_DOCS_LIMIT)
+    except AwsDocsError as error:
+        _log_search_failure(context, error)
+        if materials is None:
+            raise SearchUnavailable from error
+        documents = []
+    return {
+        "sources": [
             Source(title=item.title, content=item.context or "", url=item.url)
             for item in documents
         ]
-    return {"sources": sources}
+    }
+
+
+def _log_search_failure(context: TutorContext, error: Exception) -> None:
+    logger.warning(
+        "tutor_search_failed request_id=%s error=%r", context.harness.request_id, error
+    )
 
 
 async def _answer(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
@@ -141,7 +144,7 @@ async def _answer(state: TutorState, runtime: Runtime[TutorContext]) -> TutorSta
             else f"- [{n}] {source.title}"
             for n, source in cited
         ]
-        content += "\n\n**참고 자료**\n" + "\n".join(lines)
+        content += SOURCES_HEADING + "\n".join(lines)
     return {
         "result": GuardedResult(passed=True, content=content),
         "cited": [source for _, source in cited],
