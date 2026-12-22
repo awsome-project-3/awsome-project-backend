@@ -1,9 +1,9 @@
-# 모의시험·비전 관제 설계 (초안, 미구현)
+# 모의시험·비전 관제 설계
 
 담당: 김규연. 
-이 문서는 후속 구현과 다른 도메인 연동을 위한 계약 초안이다. 테이블은 ERD의 모의시험 5개와 비전 5개 테이블을 그대로 쓴다. ERD 변경 제안은 없다.
+이 문서는 모의시험·비전 관제 구현과 다른 도메인 연동 계약이다. 테이블은 ERD의 모의시험 5개와 비전 5개 테이블을 쓰고, 모의시험 테이블 2곳을 바꿨다(1.0.2, 1.0.3, 1.5절).
 
-## 1. 모의시험 (예정)
+## 1. 모의시험
 
 ### 1.0 시험 단위
 
@@ -56,15 +56,19 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 - RAG에 적재하지 않는다. 적재하면 튜터 검색이 정답과 해설을 근거로 꺼낼 수 있다. `build-content`는 `chapter-*/*.md`만 읽으므로 이 폴더는 적재 대상이 아니다.
 - 구성: AWS 공식 샘플 문항 10개(`origin = AWS_SAMPLE`, 지문·선택지·해설 원문 그대로) + 공식 문서 기반 생성 문항 55개(`origin = GENERATED`).
 - 문항마다 `chapter`(도메인 번호 = 단원 번호), `task`(섹션), `type`(`SINGLE`/`MULTI`), `scored`(채점 여부), `sources`(근거 문서 URL, RAG manifest key)를 둔다. `chapter`는 `exam_questions.chapter_id`로 적재한다.
-- `exam_questions`에는 채점 여부 열이 없다. `is_scored BOOLEAN NOT NULL DEFAULT TRUE` 추가가 필요하다(ERD 변경, 결정 필요). 이 값은 응시 중 API 응답에 넣지 않는다.
+- 채점 여부는 `exam_questions.is_scored BOOLEAN NOT NULL DEFAULT TRUE`에 둔다(ERD 변경, 1.5절). 이 값은 응시 중 API 응답에 넣지 않고 결과 조회에서만 보여 준다.
+- 적재: `python -m app.domains.exam.seed exam --publish`(검수 전이면 `--publish` 없이 DRAFT로). 같은 강의에 같은 제목의 시험이 있으면 건너뛴다.
 - 문항 순서는 도메인이 섞이도록 고정 시드로 섞어 `question_no`를 매겼다.
 - 생성 문항은 사람이 정답과 근거 URL을 검수한 뒤 `exams.status`를 `DRAFT`에서 바꾼다.
 
-### 1.0.3 복수 선택 답안 저장 (결정 필요)
+### 1.0.3 복수 선택 답안 저장
 
 - `exam_options.is_correct`는 문항당 여러 개가 참일 수 있으므로 복수 정답을 그대로 표현한다.
-- `exam_answers`는 PK가 `(session_id, question_id)`이고 `option_id`가 하나라 복수 선택 답안을 저장할 수 없다. Redis Hash(1.2절)도 문항당 값이 하나다.
-- 선택지: `exam_answers`의 PK를 `(session_id, question_id, option_id)`로 바꿔 고른 선택지마다 한 행을 넣거나, `option_ids BIGINT[]` 열로 바꾼다. Redis 값은 선택지 ID 목록(JSON)으로 바꾼다.
+- `exam_answers.option_id BIGINT`를 `option_ids BIGINT[]`로 바꿨다(ERD 변경, 1.5절). 문항당 1행과 PK `(session_id, question_id)`는 그대로다. 미응답은 `NULL`이다.
+- 배열 원소에는 FK를 걸 수 없어 `exam_options` FK를 뺐다. 선택지가 문항에 속하는지는 답안 저장 API가 검사한다.
+- PK에 `option_id`를 넣는 안은 미응답(`option_id NULL`)을 PK로 표현할 수 없어 택하지 않았다.
+- Redis 값도 선택지 ID 목록(JSON 배열)이다.
+- 골라야 하는 수(`select_count`)는 문항의 정답 선택지 수다. 지문의 "(2개 선택)"과 같은 정보라 응시 중에 내려 준다. 그보다 많이 고르면 `422 EXAM_INVALID_ANSWER`다.
 
 ### 1.1 응시 세션
 
@@ -77,7 +81,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 - 시작할 수 있는 시험은 `exams.status = 'PUBLISHED'`다. 그 밖의 상태와 없는 시험은 `404 EXAM_NOT_FOUND`로 같게 응답한다. 수강 등록하지 않은 강의의 시험은 `403 EXAM_NOT_ENROLLED`다.
 - `expires_at = 시작 시각 + exams.time_limit_min`이다.
 - 세션을 만들 때 같은 트랜잭션에서 비전 관제 초기 상태를 기록한다. `vision_live_status` 1행(`last_heartbeat_at` = 시작 시각, `last_inference_at` = `checked_at`)과 `vision_events` 첫 행이다. 첫 Heartbeat 전에 브라우저가 꺼져도 30초 뒤 연결 끊김으로 판정된다.
-- 만료된 `IN_PROGRESS` 세션이 남아 있으면 새로 시작할 수 없다(`409 EXAM_SESSION_IN_PROGRESS`). 시간 초과 세션을 `TIMED_OUT`으로 닫고 채점하는 처리는 제출·채점 단계에서 구현한다.
+- 시간이 지난 `IN_PROGRESS` 세션은 새로 시작하기 전에 `TIMED_OUT`으로 닫고 채점한다(1.2절). 시간이 남은 진행 중 세션이 있으면 `409 EXAM_SESSION_IN_PROGRESS`다.
 - 진행 중 세션은 학생·시험마다 하나만 허용한다. 다음 부분 유니크 인덱스로 강제한다.
 
   ```sql
@@ -92,8 +96,9 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 
 ### 1.2 임시 답안 (Redis)
 
-- 키는 `exam:{session_id}:answers`(Hash, field = question_id, value = option_id)다. 답을 바꾸면 덮어쓰고, 새로고침하면 이 키에서 복원한다.
+- 키는 `exam:{session_id}:answers`(Hash, field = question_id, value = 선택지 ID 목록 JSON)다. 답을 바꾸면 덮어쓰고, 빈 목록을 보내면 field를 지워 미응답으로 돌린다. 새로고침하면 이 키에서 복원한다.
 - 키 만료 시각은 `expires_at`보다 5분 늦게 잡는다. 제한 시간은 Redis TTL이 아니라 서버의 `expires_at`으로 판단한다.
+- 연결: 환경 변수 `EXAM_REDIS_URL`(예: `redis://localhost:6379/0`). 없거나 Redis에 연결할 수 없으면 모의시험 API는 `503 EXAM_ANSWER_STORE_UNAVAILABLE`이다. 로컬은 `docker run -d --name awsome-redis -p 6379:6379 redis:7-alpine`으로 띄운다.
 - 답을 저장할 때 서버가 확인할 것:
   - 세션 소유자
   - 세션이 `IN_PROGRESS`이고 만료 전인지
@@ -102,20 +107,35 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 - 제출 순서:
   1. `exam_answers`에 일괄 INSERT한다. 미응답 문항은 `option_id = NULL`로 넣는다.
   2. 세션의 `score`, `correct_count`, `ended_at`, 상태를 같은 트랜잭션에서 커밋한다.
-  3. 커밋한 뒤 Redis 키를 삭제한다.
+  3. 같은 트랜잭션에서 `vision_live_status` 행을 지운다. 닫힌 세션은 관제 화면에서 빠지고 `vision_events` 이력만 남는다.
+  4. 커밋한 뒤 Redis 키를 삭제한다. 삭제에 실패해도 키는 TTL로 사라진다.
+- 시간 종료: 별도 스케줄러 없이 세션에 접근할 때 판단한다. 시험 목록·세션 조회·답안 저장·제출·결과 조회·새 응시 시작에서 `expires_at`이 지난 `IN_PROGRESS` 세션을 `TIMED_OUT`으로 닫고 그때까지 저장된 답으로 채점한다. 시간이 지난 뒤 들어온 답안 저장은 `409 EXAM_SESSION_CLOSED`, 제출은 `TIMED_OUT`으로 채점한 결과를 돌려준다. 관제 화면은 `expires_at`이 지난 세션을 이미 뺀다.
+- 제출은 멱등이다. 이미 닫힌 세션에 다시 제출하면 기존 결과를 돌려준다. 조건부 UPDATE(1.1절)가 1행을 바꾼 요청만 채점한다.
 
-### 1.3 API 초안
+### 1.3 API
 
-| 메서드 | 경로 | 비고 |
+모두 수강생 전용(`require_student`)이다. 강사·관리자는 `403 AUTH_STUDENT_REQUIRED`다. 다른 사람의 세션은 있는지도 알리지 않고 `404 EXAM_SESSION_NOT_FOUND`로 응답한다.
+
+| 메서드 | 경로 | 상태 | 비고 |
+| --- | --- | --- | --- |
+| `GET` | `/api/exams` | 구현 | 수강 강의의 공개 시험, 내 진행 중 세션 ID, 최근 결과 |
+| `POST` | `/api/exams/{exam_id}/sessions` | 구현 | 응시 시작. 본문 `camera_check` 필수. `201`로 `session_id`, `expires_at` 반환 |
+| `GET` | `/api/exam-sessions/{session_id}` | 구현 | 문항(정답·해설·채점 여부 제외, `select_count` 포함), 저장된 답, 남은 시간, 서버 시각. 닫힌 세션이면 문항 없이 상태만 |
+| `PATCH` | `/api/exam-sessions/{session_id}/answers` | 구현 | 문항 하나의 답 저장(Redis). 본문 `question_id`, `option_ids` |
+| `POST` | `/api/exam-sessions/{session_id}/submit` | 구현 | 제출·채점. 점수, 정답 수, 채점 문항 수, 합격 여부 |
+| `GET` | `/api/exam-sessions/{session_id}/result` | 구현 | 끝난 본인 세션만(진행 중이면 `409 EXAM_RESULT_NOT_READY`). 문항별 내 답·정답·해설·채점 여부 |
+| `GET` | `/api/exams/{exam_id}` | 예정 | 시험 상세. 목록 응답으로 대신하고 있다 |
+| `GET` | `/api/internal/exam-sessions/{session_id}/status` | 예정 | 하네스·튜터용. 상태, `expires_at`, `reveal_allowed`. 정답 제외 |
+
+오류 코드:
+
+| 코드 | HTTP | 발생 조건 |
 | --- | --- | --- |
-| `GET` | `/api/exams` | 수강 강의의 시험 목록 |
-| `GET` | `/api/exams/{exam_id}` | 시험 상세. 문항 정답·해설 제외 |
-| `POST` | `/api/exams/{exam_id}/sessions` | 응시 시작(구현). 본문 `camera_check` 필수. `201`로 `session_id`, `expires_at` 반환 |
-| `GET` | `/api/exam-sessions/{session_id}` | 남은 시간, 진행률, 저장된 답 |
-| `PATCH` | `/api/exam-sessions/{session_id}/answers` | 문항별 답 저장(Redis) |
-| `POST` | `/api/exam-sessions/{session_id}/submit` | 제출·채점 |
-| `GET` | `/api/exam-sessions/{session_id}/result` | 종료 후 본인만. 정답·해설 포함 |
-| `GET` | `/api/internal/exam-sessions/{session_id}/status` | 하네스·튜터용. 상태, `expires_at`, `reveal_allowed`. 정답 제외 |
+| `EXAM_SESSION_NOT_FOUND` | 404 | 없는 세션이거나 다른 사람의 세션 |
+| `EXAM_SESSION_CLOSED` | 409 | 닫혔거나 시간이 지난 세션에 답안 저장·Heartbeat·상태 이벤트 |
+| `EXAM_INVALID_ANSWER` | 422 | 시험에 없는 문항, 문항에 없는 선택지, 중복 선택지, `select_count` 초과 |
+| `EXAM_RESULT_NOT_READY` | 409 | 진행 중 세션의 결과 조회 |
+| `EXAM_ANSWER_STORE_UNAVAILABLE` | 503 | `EXAM_REDIS_URL` 없음 또는 Redis 연결 실패 |
 
 강사는 학생의 응시, 제출, 관제 데이터에 접근할 수 없다.
 
@@ -125,54 +145,107 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 | --- | --- |
 | 하네스 R-03(최재우) | 튜터 스레드가 `tutor_threads.exam_session_id`를 가지면 내부 상태 API로 IN_PROGRESS를 확인하고 정답 답변을 차단한다. 오탐 답변은 `reveal_allowed = true`일 때만 공개한다 |
 | 검색(최재우) | exam 도메인이 `is_exam_in_progress(session, user_id) -> bool`을 제공한다. 기준은 `exam_sessions.status = 'IN_PROGRESS'`다. 만료 시각(`expires_at`)이 지난 세션은 응시 중으로 보지 않는다. 시험 중 어떤 검색·답변을 막을지는 검색 쪽이 정한다. 구현: `app/domains/exam/service.py`(검색 PR과 함께) |
+| 비전 관제 | yolo 도메인은 exam 도메인의 `get_active_session(db, user_id, session_id)`으로 본인의 진행 중 세션인지 확인한다(2.1절) |
 | 튜터 연결 | 시험 화면의 튜터 버튼은 `mode = EXAM`, `exam_session_id`로 스레드를 만든다(스레드 생성은 튜터 담당) |
 
-## 2. 비전 관제 (예정)
+### 1.5 스키마 변경 (ERD 대비)
+
+마이그레이션은 저장소에 없으므로 아래 SQL을 각 환경 DB에 적용한다. 되돌릴 때는 순서를 거꾸로 한다.
+
+```sql
+ALTER TABLE exam_questions ADD COLUMN is_scored BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE exam_answers DROP CONSTRAINT IF EXISTS fk_exam_answers_option_id_exam_options;
+ALTER TABLE exam_answers RENAME COLUMN option_id TO option_ids;
+ALTER TABLE exam_answers ALTER COLUMN option_ids TYPE BIGINT[]
+    USING CASE WHEN option_ids IS NULL THEN NULL ELSE ARRAY[option_ids] END;
+```
+
+## 2. 비전 관제
 
 ### 2.0 실행 위치
 
-- YOLO(ONNX)는 응시자 PC의 브라우저 안에서 `onnxruntime-web`으로 실행한다. 시험 화면이 카메라 입력과 추론을 맡고, 별도 프로그램은 설치하지 않는다.
-- 영상은 브라우저 밖으로 보내지 않는다. 서버에는 상태만 Heartbeat API로 보낸다.
-- Heartbeat는 시험 화면과 같은 로그인 토큰(Bearer)으로 호출한다.
+- YOLO(ONNX)는 응시자 PC의 브라우저 안에서 `onnxruntime-web`(WASM)으로 실행한다. 시험 화면이 카메라 입력과 추론을 맡고, 별도 프로그램은 설치하지 않는다.
+- 배포 모델은 `yolov8n-int8-v1`(`yolov8n_int8_320.onnx`, [yolo/decisions.md](../yolo/decisions.md) 5장)이다. 프론트엔드 `public/models/`에서 내려받고, 같은 이름을 `vision_model_versions`에 등록한다: `python -m app.domains.exam.seed model --file <모델 파일>`.
+- 브라우저 판정은 측정 스크립트와 같다: 320×320 letterbox, person 점수 0.5 이상이면 착석. 5 FPS로 추론하고 같은 판정이 3프레임 이어져야 상태를 바꾼다.
+- 영상은 브라우저 밖으로 보내지 않는다. 서버에는 상태만 보낸다.
+- Heartbeat와 상태 이벤트는 시험 화면과 같은 로그인 토큰(Bearer)으로 호출한다.
 
-### 2.1 Heartbeat 상태 전송
+### 2.1 Heartbeat와 상태 이벤트
 
-응시 PC는 10초마다 아래 Heartbeat를 보낸다. 아직 정하지 않은 항목은 2.3절에 있다.
+응시 PC는 10초마다 Heartbeat를, 자리·장치 상태가 바뀌면 즉시 상태 이벤트를 보낸다. 둘 다 `204`를 돌려준다.
 
 ```http
-POST /api/exam-sessions/{session_id}/vision-heartbeats
+POST /api/exam-sessions/{session_id}/yolo-heartbeats
 ```
 
 ```json
 {
   "seat_state": "SEATED",
   "health": "OK",
-  "model_version": "yolo-int8-v1",
-  "fps": 14.2,
+  "model_version": "yolov8n-int8-v1",
+  "fps": 5.1,
   "confidence": 0.91,
-  "last_inference_at": "...",
-  "sent_at": "..."
+  "last_inference_at": "2026-12-22T05:00:09.800Z",
+  "sent_at": "2026-12-22T05:00:10.000Z"
 }
 ```
 
-- 서버가 확인할 것:
-  - 세션 소유자
-  - 세션이 `IN_PROGRESS`인지. 종료된 세션의 전송은 거부한다
-  - 모델 버전 이름이 `vision_model_versions`에 있는지
-- `vision_live_status`는 세션당 1행이며 upsert한다. `vision_events`에는 `seat_state`나 `health`가 바뀔 때만 행을 추가한다.
-- 서버 판정 규칙:
-  - 마지막 추론 후 15초가 지나면 `INFERENCE_DOWN`
-  - Heartbeat 후 30초가 지나면 `DISCONNECTED`
-  - 장치 이상이면 `seat_state = UNKNOWN`으로 둔다. AWAY(이탈)와 구분한다
+```http
+POST /api/exam-sessions/{session_id}/yolo-events
+```
+
+```json
+{ "seat_state": "AWAY", "health": "OK", "occurred_at": "...", "sent_at": "..." }
+```
+
+| 항목 | 값 |
+| --- | --- |
+| `seat_state` | `SEATED`, `AWAY`, `UNKNOWN` |
+| `health`(응시 PC 보고) | `OK`, `CAMERA_ERROR`(카메라 입력 실패), `INFERENCE_ERROR`(추론 실패) |
+| `health`(서버 판정) | `INFERENCE_DOWN`(추론 시각 15초 넘게 갱신 없음), `DISCONNECTED`(30초 수신 없음) |
+
+- 서버가 확인할 것(exam 도메인 `get_active_session`):
+  - 세션 소유자. 다른 사람의 세션은 `404 EXAM_SESSION_NOT_FOUND`
+  - 세션이 `IN_PROGRESS`이고 만료 전인지. 아니면 `409 EXAM_SESSION_CLOSED`
+  - Heartbeat의 모델 버전 이름이 `vision_model_versions`에 있는지. 없으면 `409 YOLO_UNKNOWN_MODEL_VERSION`
+  - 수강생 전용. 강사·관리자는 `403 AUTH_STUDENT_REQUIRED`. 본문 형식 오류는 `422 YOLO_INVALID_REQUEST`
+- 응시 PC 시각(`last_inference_at`, `occurred_at`)은 `수신 시각 - sent_at`만큼 옮겨 서버 시계로 저장한다. 미래 시각은 수신 시각으로, 이벤트 시각은 응시 시작과 직전 이벤트 이후로 자른다.
+- `vision_live_status`는 세션당 1행을 갱신한다. `last_heartbeat_at`은 서버 수신 시각이다.
+- `vision_events`에는 `(seat_state, health)`가 바뀔 때만 행을 추가한다.
+- 장치 이상(`health`가 `OK`가 아님)이면 `seat_state = UNKNOWN`으로 저장해 이탈(`AWAY`)과 구분한다.
+- Heartbeat가 `OK`를 보내도 마지막 추론이 15초보다 오래됐으면 `INFERENCE_DOWN`으로 저장한다.
+- `DISCONNECTED` 이벤트는 끊긴 시점(마지막 수신 + 30초)으로 세션당 끊길 때마다 한 번만 남긴다. 응시 PC는 끊김을 알릴 수 없으므로 관제 조회(`GET /api/admin/yolo/sessions`)가 끊김을 판정할 때와, 끊겼다가 다시 수신될 때 중 먼저 오는 쪽이 기록한다. 조회 쪽은 `last_heartbeat_at`이 조회 시점 값 그대로이고 아직 `DISCONNECTED`가 아닐 때만 바꾸는 조건부 UPDATE로 관리자 여러 명이 동시에 조회해도 한 번만 기록한다. 브라우저를 강제로 닫고 돌아오지 않아도 관제 화면이 열려 있으면 35초 안에 이력이 남는다(지침서 6장 (1)).
 - 원본 영상은 서버에 저장하지 않는다. 자동 감점도 하지 않는다.
 
 ### 2.2 관리자 관제
 
-- 관제 화면은 5초마다 갱신한다(폴링). 종료된 세션은 제외한다.
-- 상태 표시: SEATED 파랑, AWAY 빨강, UNKNOWN 회색. 색과 함께 상태 텍스트를 항상 표시한다.
-- 이탈은 관제 화면과 `vision_events` 이력으로만 확인한다.
+관리자 전용(`require_admin`)이다. 강사·수강생은 `403 AUTH_ADMIN_REQUIRED`다.
+
+| 메서드 | 경로 | 비고 |
+| --- | --- | --- |
+| `GET` | `/api/admin/yolo/sessions` | 과목별 상태판. 진행 중이고 만료 전인 세션만. 판정 기준과 상태별 수(`in_exam`, `away`, `camera_error`, `inference_down`, `disconnected`)를 전체(`summary`)와 과목별(`courses[].summary`)로 포함. 끊김 판정 시 이벤트 기록(위) |
+| `GET` | `/api/admin/yolo/events?session_id=&limit=50` | 상태 이벤트 최근 순. 종료된 세션의 이력 포함 |
+
+서버 판정(조회 시점 기준, 위에서부터 먼저 맞는 상태):
+
+| 상태 | 판단 기준 | 표시 상태(`display_state`) | 비전 관제 표시 |
+| --- | --- | --- | --- |
+| 연결 끊김 | Heartbeat가 30초 동안 오지 않는다 | `DISCONNECTED` | 회색 · 연결 끊김 |
+| 카메라 오류 | 카메라 권한 거부나 입력 실패를 응시자 PC가 보고한다(`health = CAMERA_ERROR`) | `CAMERA_ERROR` | 회색 · 카메라 오류 |
+| 추론 장애 | Heartbeat는 오는데 마지막 추론 시각이 15초 넘게 갱신되지 않는다. 응시자 PC의 추론 실패 보고(`INFERENCE_ERROR`)와 자리 확인 결과 없음(`UNKNOWN`)도 포함 | `INFERENCE_DOWN` | 회색 · 추론 장애 |
+| 자리 비움 | 추론은 정상인데 사람이 10초 이어서 검출되지 않는다 | `AWAY` | 빨강 |
+| 응시 중 | Heartbeat가 오고 추론이 정상이며 사람이 검출된다. 자리 비움 10초 미만도 여기에 둔다 | `IN_EXAM` | 파랑 |
+| 시험 종료 | 답안 제출이나 시간 종료로 응시 세션이 닫힌다 | 없음 | 상태판에서 빠지고 이력만 남는다 |
+
+- 시험 화면과 추론은 같은 브라우저 페이지에서 돌므로 Heartbeat는 하나로 보낸다. 페이지가 닫히거나 네트워크가 끊기면 둘 다 멈춰 연결 끊김으로 판정된다.
+- 자리 비움 지속 시간은 마지막으로 이어진 `AWAY` 이벤트 구간의 시작 시각부터 센다.
+- 화면은 5초마다 다시 조회한다(폴링). 종료된 세션은 빠진다.
+- 상태판에는 응시자, 시험, 표시 상태, 마지막 수신·추론 시각, 모델 버전, FPS, 신뢰도를 보여 준다. 색과 함께 상태 텍스트를 항상 표시한다. 응시 중이어도 자리 비움이 감지되면 지속 초를 함께 보여 준다.
+- 이탈은 관제 화면과 `vision_events` 이력으로만 확인한다. 알람(n8n 등)은 두지 않는다.
 - 성능 비교: `vision_benchmarks`에 FP32와 INT8 ONNX 모델을 같은 장치·입력으로 측정해 기록한다(밝음·어두움·역광 × FPS, 지연, 메모리, TP/FP/TN/FN).
 
 ### 2.3 미확정 항목 (합의·결정 필요)
 
-- 해상도, 신뢰도 기준, 이탈 지속 시간, 이력 보관 기간
+- 이력 보관 기간
+- 좌석 영역·최소 박스 크기 조건(손만 보이는 프레임 걸러내기, [yolo/decisions.md](../yolo/decisions.md) 3.2절). 지금은 10초 자리 비움 기준으로만 거른다
+- 브라우저(WASM)에서 INT8 이득이 PC 네이티브 측정만큼 나오는지 확인
