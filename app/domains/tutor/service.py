@@ -12,19 +12,12 @@ from app.domains.harness.llm import LlmError
 from app.domains.harness.service import get_blocks
 from app.domains.learning.service import accessible_section_ids
 from app.domains.tutor import repository
+from app.domains.tutor.answers import get_answer_source, get_history, save_answer
 from app.domains.tutor.errors import TutorErrorCode
-from app.domains.tutor.graph import (
-    SOURCES_HEADING,
-    SearchUnavailable,
-    TutorContext,
-    run_tutor,
-)
+from app.domains.tutor.graph import SearchUnavailable, TutorContext, run_tutor
 from app.domains.tutor.materials import MaterialsRejected
-from app.domains.tutor.models import MessageCitation, TutorMessage, TutorThread
+from app.domains.tutor.models import TutorMessage, TutorThread
 from app.domains.tutor.schemas import MessageCreate, MessageResponse
-
-# 직전 질문과 답변. 요청당 토큰 상한 때문에 1회분만 전달
-HISTORY_LIMIT = 2
 
 
 def start_conversation(db: Session, user: CurrentUser, course_id: int) -> TutorThread:
@@ -63,7 +56,7 @@ def list_messages(
     for message in messages:
         response = MessageResponse.model_validate(message)
         if message.role == "ASSISTANT":
-            response.answer_source = _get_answer_source(
+            response.answer_source = get_answer_source(
                 message.content, message.id in material_ids
             )
         if message.role == "ASSISTANT" and message.request_id in blocks:
@@ -85,10 +78,7 @@ async def send_message(
     if exam_session_id is None:
         _check_section_open(db, user.id, thread.course_id, payload)
     request_id = str(uuid.uuid4())
-    history = [
-        {"role": message.role.lower(), "content": message.content}
-        for message in repository.get_recent_messages(db, thread.id, HISTORY_LIMIT)
-    ]
+    history = get_history(db, thread.id)
     question = repository.add_message(
         db,
         TutorMessage(
@@ -122,34 +112,13 @@ async def send_message(
         db.rollback()
         raise AppException(TutorErrorCode.TUTOR_UNAVAILABLE) from error
 
-    harness_result = "PASSED" if result.passed else "BLOCKED"
-    question.harness_result = harness_result
-    answer = repository.add_message(
-        db,
-        TutorMessage(
-            thread_id=thread.id,
-            role="ASSISTANT",
-            content=result.content,
-            harness_result=harness_result,
-            request_id=request_id,
-        ),
-    )
-    chunks = [source for source in cited if source.chunk_id is not None]
-    repository.add_citations(
-        db,
-        [
-            MessageCitation(
-                message_id=answer.id,
-                chunk_id=source.chunk_id,
-                rank_no=rank_no,
-                score=source.score,
-            )
-            for rank_no, source in enumerate(chunks, 1)
-        ],
-    )
+    question.harness_result = "PASSED" if result.passed else "BLOCKED"
+    answer = save_answer(db, thread.id, request_id, result, cited)
     db.commit()
     response = MessageResponse.model_validate(answer)
-    response.answer_source = _get_answer_source(answer.content, bool(chunks))
+    response.answer_source = get_answer_source(
+        answer.content, any(source.chunk_id is not None for source in cited)
+    )
     response.harness_event_id = result.event_id
     response.rule_code = result.rule_code
     return response
@@ -163,13 +132,6 @@ def _check_section_open(
         raise AppException(TutorErrorCode.TUTOR_INVALID_SCOPE)
     if payload.section_id not in accessible_section_ids(db, user_id, course_id):
         raise AppException(TutorErrorCode.TUTOR_SECTION_LOCKED)
-
-
-def _get_answer_source(content: str, cites_material: bool) -> str | None:
-    # 학습 자료 인용만 message_citations에 저장되므로 근거 목록만 있으면 AWS 공식 문서
-    if cites_material:
-        return "MATERIAL"
-    return "AWS_DOCS" if SOURCES_HEADING in content else None
 
 
 def _get_own_thread(db: Session, user: CurrentUser, conversation_id: str) -> TutorThread:

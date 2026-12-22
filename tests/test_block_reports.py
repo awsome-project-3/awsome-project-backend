@@ -37,7 +37,7 @@ def test_student_reports_own_block_and_reads_it(client, login, event):
 
     assert created.status_code == 201
     body = created.json()
-    assert body["status"] == "SUBMITTED"
+    assert body["status"] == "WAITING_INSTRUCTOR"
     assert body["reason"] == "정상 질문"
     assert body["decision"] is None
     assert client.get(f"{URL}/{body['id']}").json() == body
@@ -50,15 +50,16 @@ def test_report_shows_instructor_decision(client, login, event, db):
         GuardrailDecision(
             report_id=report_id,
             decided_by=INSTRUCTOR,
-            decision="CONFIRM_FALSE_POSITIVE",
-            reason="방어 방법 질문",
+            decision="KEEP_BLOCK",
+            reason="지시 변경 시도",
         )
     )
     db.commit()
 
     decision = client.get(f"{URL}/{report_id}").json()["decision"]
-    assert decision["decision"] == "CONFIRM_FALSE_POSITIVE"
-    assert decision["reason"] == "방어 방법 질문"
+    assert decision["decision"] == "KEEP_BLOCK"
+    assert (decision["answer_status"], decision["answer"]) == (None, None)
+    assert decision["reason"] == "지시 변경 시도"
 
 
 def test_same_event_is_reported_once(client, login, event, db):
@@ -82,10 +83,9 @@ def test_other_students_cannot_report_or_read(client, login, event):
 
 
 @pytest.mark.parametrize("role", ["INSTRUCTOR", "ADMIN"])
-def test_only_students_can_use(client, login, event, role):
+def test_only_students_can_report(client, login, event, role):
     login(STUDENT, role)
     assert client.post(URL, json={"event_id": event.id, "reason": "사유"}).status_code == 403
-    assert client.get(f"{URL}/1").status_code == 403
 
 
 def test_login_is_required(client, event):

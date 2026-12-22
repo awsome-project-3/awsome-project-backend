@@ -12,12 +12,19 @@ KST = timezone(timedelta(hours=9))
 # 다른 도메인의 테이블. 해당 도메인에 공개 서비스가 생기면 교체
 _enrollments = table("enrollments", column("user_id"), column("course_id"))
 _sections = table("sections", column("id"), column("chapter_id"))
+_decisions = table("guardrail_decisions", column("regenerated_message_id"))
 _exam_sessions = table(
     "exam_sessions",
     column("id"),
     column("user_id"),
     column("status"),
     column("expires_at"),
+)
+
+
+# 오탐 확정 후 다시 만든 답변은 신고 결과로만 제공. 대화에 섞으면 질문 없는 답변이 됨
+_NOT_REGENERATED = ~exists().where(
+    _decisions.c.regenerated_message_id == TutorMessage.id
 )
 
 
@@ -56,24 +63,29 @@ def list_messages(db: Session, thread_id: str) -> list[TutorMessage]:
     return list(
         db.scalars(
             select(TutorMessage)
-            .where(TutorMessage.thread_id == thread_id)
+            .where(TutorMessage.thread_id == thread_id, _NOT_REGENERATED)
             .order_by(TutorMessage.id)
         )
     )
 
 
-def get_recent_messages(db: Session, thread_id: str, limit: int) -> list[TutorMessage]:
+def get_recent_messages(
+    db: Session, thread_id: str, limit: int, before_id: int | None = None
+) -> list[TutorMessage]:
     """차단된 메시지를 제외한 최근 메시지. 오래된 순."""
-    messages = db.scalars(
+    query = (
         select(TutorMessage)
         .where(
             TutorMessage.thread_id == thread_id,
             TutorMessage.harness_result == "PASSED",
+            _NOT_REGENERATED,
         )
         .order_by(TutorMessage.id.desc())
         .limit(limit)
     )
-    return list(messages)[::-1]
+    if before_id is not None:
+        query = query.where(TutorMessage.id < before_id)
+    return list(db.scalars(query))[::-1]
 
 
 def count_questions_today(db: Session, user_id: int) -> int:

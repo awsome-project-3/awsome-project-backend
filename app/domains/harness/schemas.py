@@ -1,7 +1,7 @@
 """API request and response schemas for the harness domain."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
@@ -25,6 +25,14 @@ class BlockReportDecision(BaseModel):
     decision: str = Field(description="KEEP_BLOCK 또는 CONFIRM_FALSE_POSITIVE")
     reason: str
     decided_at: datetime
+    answer_status: Literal["READY", "AFTER_EXAM", "BLOCKED_AGAIN"] | None = Field(
+        description="오탐 확정 후 다시 만든 답변의 상태. 차단 유지면 null."
+        " READY는 공개, AFTER_EXAM은 시험 종료 후 공개, BLOCKED_AGAIN은 다른 규칙에 걸려 답변 없음"
+    )
+    answer: str | None = Field(description="다시 만든 답변(Markdown). READY일 때만 제공")
+    answer_source: Literal["MATERIAL", "AWS_DOCS"] | None = Field(
+        description="다시 만든 답변의 출처"
+    )
 
 
 class BlockReportResponse(BaseModel):
@@ -34,6 +42,43 @@ class BlockReportResponse(BaseModel):
     status: str
     created_at: datetime
     decision: BlockReportDecision | None = Field(description="강사 결정. 결정 전에는 null")
+
+
+class BlockReportSummary(BaseModel):
+    id: int
+    status: str = Field(description="WAITING_INSTRUCTOR 또는 DECIDED")
+    created_at: datetime
+    course_id: int
+    course_title: str
+    context: str = Field(description="질문 당시 상황. LEARNING 또는 EXAM")
+    rule_code: str
+    question: str = Field(description="차단된 질문. 전화번호와 이메일은 가려져 있음")
+    reason: str = Field(description="학생의 신고 사유")
+
+
+class BlockReportList(BaseModel):
+    waiting_count: int = Field(description="결정 대기 건수")
+    items: list[BlockReportSummary]
+
+
+class BlockReportReview(BlockReportSummary):
+    rule_description: str
+    occurred_at: datetime = Field(description="차단 시각")
+    decision: BlockReportDecision | None = Field(description="결정 전에는 null")
+
+
+class BlockReportDecisionRecord(BlockReportSummary):
+    decision: str = Field(description="KEEP_BLOCK 또는 CONFIRM_FALSE_POSITIVE")
+    decision_reason: str
+    decided_by: int = Field(description="결정한 강사의 사용자 ID")
+    decided_at: datetime
+
+
+class BlockReportDecisionCreate(BaseModel):
+    decision: Literal["KEEP_BLOCK", "CONFIRM_FALSE_POSITIVE"]
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+    ] = Field(description="결정 사유. 학생에게 표시")
 
 
 Text = Annotated[
