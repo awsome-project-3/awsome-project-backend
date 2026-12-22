@@ -1,0 +1,137 @@
+"""학습 진도 API 테스트. 다른 도메인의 커리큘럼·수강 테이블은 테스트 트랜잭션 안에서 만든다."""
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.domains.learning.errors import LearningErrorCode
+
+STUDENT, OTHER_STUDENT = 10, 11
+COURSE, OTHER_COURSE = 1, 2
+# 단원 1: 섹션 101, 102 / 단원 2: 섹션 201 / 다른 강의 단원 9: 섹션 901
+CHAPTER1, CHAPTER2, OTHER_CHAPTER = 11, 12, 19
+
+
+def assert_error(response, error: LearningErrorCode) -> None:
+    assert response.status_code == error.status_code
+    assert response.json() == {"code": error.name, "message": error.message}
+
+
+@pytest.fixture(autouse=True)
+def curriculum(db: Session) -> None:
+    for ddl in (
+        "CREATE TABLE courses (id BIGINT PRIMARY KEY)",
+        "CREATE TABLE chapters (id BIGINT PRIMARY KEY, course_id BIGINT NOT NULL, chapter_no INT NOT NULL)",
+        "CREATE TABLE sections (id BIGINT PRIMARY KEY, chapter_id BIGINT NOT NULL, sort_order INT NOT NULL)",
+        "CREATE TABLE enrollments (user_id BIGINT, course_id BIGINT, PRIMARY KEY (user_id, course_id))",
+        "CREATE TABLE section_completions (user_id BIGINT, section_id BIGINT,"
+        " completed_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (user_id, section_id))",
+        "CREATE TABLE chapter_progress (user_id BIGINT, chapter_id BIGINT,"
+        " status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS', started_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+        " completed_at TIMESTAMPTZ NULL, PRIMARY KEY (user_id, chapter_id))",
+        f"INSERT INTO courses VALUES ({COURSE}), ({OTHER_COURSE})",
+        # 단원 2를 먼저 넣어 ID 순서가 아닌 단원 번호·섹션 순서로 정렬하는지 확인
+        f"INSERT INTO chapters VALUES ({CHAPTER2}, {COURSE}, 2), ({CHAPTER1}, {COURSE}, 1), ({OTHER_CHAPTER}, {OTHER_COURSE}, 1)",
+        f"INSERT INTO sections VALUES (201, {CHAPTER2}, 1), (102, {CHAPTER1}, 2), (101, {CHAPTER1}, 1), (901, {OTHER_CHAPTER}, 1)",
+        f"INSERT INTO enrollments VALUES ({STUDENT}, {COURSE}), ({OTHER_STUDENT}, {COURSE})",
+    ):
+        db.execute(text(ddl))
+    db.commit()
+
+
+def _chapter_status(db: Session, user_id: int, chapter_id: int) -> tuple[str, bool] | None:
+    row = db.execute(
+        text("SELECT status, completed_at IS NOT NULL FROM chapter_progress WHERE user_id=:u AND chapter_id=:c"),
+        {"u": user_id, "c": chapter_id},
+    ).first()
+    return (row[0], row[1]) if row else None
+
+
+def test_progress_starts_empty(client, login) -> None:
+    login(STUDENT)
+    res = client.get(f"/api/courses/{COURSE}/progress")
+    assert res.status_code == 200
+    assert res.json() == {
+        "course_id": COURSE,
+        "total_sections": 3,
+        "completed_sections": 0,
+        "completed_section_ids": [],
+        "current_section_id": 101,
+        "total_chapters": 2,
+        "completed_chapter_ids": [],
+        "percent": 0,
+    }
+
+
+def test_complete_section_saves_and_returns_progress(client, login, db) -> None:
+    login(STUDENT)
+    res = client.post("/api/sections/101/completion")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["completed_section_ids"] == [101]
+    assert body["completed_sections"] == 1 and body["percent"] == 33
+    assert body["completed_chapter_ids"] == [] and body["current_section_id"] == 102
+    assert _chapter_status(db, STUDENT, CHAPTER1) == ("IN_PROGRESS", False)
+    assert client.get(f"/api/courses/{COURSE}/progress").json() == body
+
+
+def test_completing_all_sections_completes_chapter(client, login, db) -> None:
+    login(STUDENT)
+    client.post("/api/sections/101/completion")
+    body = client.post("/api/sections/102/completion").json()
+    assert body["completed_chapter_ids"] == [CHAPTER1]
+    assert body["percent"] == 67
+    assert _chapter_status(db, STUDENT, CHAPTER1) == ("COMPLETED", True)
+
+    body = client.post("/api/sections/201/completion").json()
+    assert body["completed_chapter_ids"] == [CHAPTER1, CHAPTER2] and body["percent"] == 100
+    assert body["current_section_id"] is None
+
+
+def test_sections_must_be_completed_in_order(client, login, db) -> None:
+    login(STUDENT)
+    assert_error(client.post("/api/sections/102/completion"), LearningErrorCode.LEARNING_SECTION_LOCKED)
+    assert_error(client.post("/api/sections/201/completion"), LearningErrorCode.LEARNING_SECTION_LOCKED)
+    assert db.execute(text("SELECT count(*) FROM section_completions")).scalar_one() == 0
+
+    client.post("/api/sections/101/completion")
+    assert client.post("/api/sections/102/completion").status_code == 200
+    # 완료한 이전 섹션은 다시 완료해도 된다(복습)
+    assert client.post("/api/sections/101/completion").status_code == 200
+
+
+def test_complete_section_is_idempotent(client, login, db) -> None:
+    login(STUDENT)
+    first = client.post("/api/sections/101/completion").json()
+    completed_at = db.execute(text("SELECT completed_at FROM section_completions")).scalar_one()
+    second = client.post("/api/sections/101/completion")
+    assert second.status_code == 200 and second.json() == first
+    assert db.execute(text("SELECT completed_at FROM section_completions")).scalar_one() == completed_at
+
+
+def test_progress_is_per_user(client, login) -> None:
+    login(STUDENT)
+    client.post("/api/sections/101/completion")
+    login(OTHER_STUDENT)
+    assert client.get(f"/api/courses/{COURSE}/progress").json()["completed_section_ids"] == []
+
+
+def test_not_enrolled_course_is_rejected(client, login, db) -> None:
+    login(STUDENT)
+    assert_error(client.get(f"/api/courses/{OTHER_COURSE}/progress"), LearningErrorCode.LEARNING_NOT_ENROLLED)
+    assert_error(client.post("/api/sections/901/completion"), LearningErrorCode.LEARNING_NOT_ENROLLED)
+    assert db.execute(text("SELECT count(*) FROM section_completions")).scalar_one() == 0
+
+
+def test_unknown_course_and_section_return_404(client, login) -> None:
+    login(STUDENT)
+    assert_error(client.get("/api/courses/999/progress"), LearningErrorCode.LEARNING_COURSE_NOT_FOUND)
+    assert_error(client.post("/api/sections/999/completion"), LearningErrorCode.LEARNING_SECTION_NOT_FOUND)
+
+
+@pytest.mark.parametrize("role", ["INSTRUCTOR", "ADMIN"])
+def test_only_students_can_use_progress(client, login, role) -> None:
+    login(STUDENT, role)
+    for res in (client.get(f"/api/courses/{COURSE}/progress"), client.post("/api/sections/101/completion")):
+        assert res.status_code == 403
+        assert res.json()["code"] == "AUTH_STUDENT_REQUIRED"
