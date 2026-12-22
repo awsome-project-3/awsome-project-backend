@@ -19,8 +19,8 @@
 재현 명령:
 
 ```bash
-pip install -r tools/vision/requirements.txt
-python tools/vision/extract_frames.py --root D:/yolo-data --interval 0.5
+pip install -r tools/yolo/requirements.txt
+python tools/yolo/extract_frames.py --root D:/yolo-data --interval 0.5
 ```
 
 ### 1.2 장수 (2026-12-22 기준)
@@ -56,11 +56,11 @@ eval absent 7장은 녹화를 켜고 끄는 손이 찍힌 촬영 조작 프레�
 재현 명령:
 
 ```bash
-python -m venv tools/vision/.venv
-tools/vision/.venv/Scripts/python -m pip install -r tools/vision/requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
-tools/vision/.venv/Scripts/python tools/vision/export_onnx.py --root D:/yolo-data
-tools/vision/.venv/Scripts/python tools/vision/quantize.py --root D:/yolo-data
-tools/vision/.venv/Scripts/python tools/vision/benchmark.py --root D:/yolo-data
+python -m venv tools/yolo/.venv
+tools/yolo/.venv/Scripts/python -m pip install -r tools/yolo/requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
+tools/yolo/.venv/Scripts/python tools/yolo/export_onnx.py --root D:/yolo-data
+tools/yolo/.venv/Scripts/python tools/yolo/quantize.py --root D:/yolo-data
+tools/yolo/.venv/Scripts/python tools/yolo/benchmark.py --root D:/yolo-data
 ```
 
 ## 3. 문제 해결 기록

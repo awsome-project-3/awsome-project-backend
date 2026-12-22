@@ -15,9 +15,9 @@
   {root}/eval/labels.csv, {root}/calib/labels.csv
 
 사용 예:
-  pip install -r tools/vision/requirements.txt
-  python tools/vision/extract_frames.py --root D:/yolo-data
-  python tools/vision/extract_frames.py --root D:/yolo-data --lighting-interval dark=0.5 --lighting-interval backlight=0.5
+  pip install -r tools/yolo/requirements.txt
+  python tools/yolo/extract_frames.py --root D:/yolo-data
+  python tools/yolo/extract_frames.py --root D:/yolo-data --lighting-interval dark=0.5 --lighting-interval backlight=0.5
 """
 
 import argparse

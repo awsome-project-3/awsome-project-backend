@@ -9,7 +9,7 @@
   점수가 0 또는 1.3 이상 두 값으로 뭉개지기 때문이다(yolo/decisions.md 3.1). --no-exclude-head로 끌 수 있다
 
 사용 예:
-  tools/vision/.venv/Scripts/python tools/vision/quantize.py --root D:/yolo-data
+  tools/yolo/.venv/Scripts/python tools/yolo/quantize.py --root D:/yolo-data
 """
 
 import argparse
