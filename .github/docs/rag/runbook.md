@@ -52,7 +52,7 @@ export RAG_MIGRATION_DIR=<migration 폴더>
 manifest의 모든 항목에 `task`(단원.섹션)가 있어야 한다. 가이드·샘플은 `1.1`이다(decisions.md 2절).
 
 ```bash
-.venv/Scripts/python -m app.domains.rag.cli seed-dev          # 로컬 전용 커리큘럼·사용자(admin/instructor)
+.venv/Scripts/python -m app.domains.rag.cli seed-dev          # 로컬 전용 커리큘럼·사용자(admin@example.com / instructor@example.com)
 .venv/Scripts/python -m app.domains.rag.cli ingest --only aws-01   # IAM 한 건으로 먼저 검증
 .venv/Scripts/python -m app.domains.rag.cli ingest            # 16건 전체. 같은 파일은 UNCHANGED
 .venv/Scripts/python -m app.domains.rag.cli reprocess --version-id 3

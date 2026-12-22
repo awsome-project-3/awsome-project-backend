@@ -82,7 +82,9 @@ def seeded(session_factory: sessionmaker[Session]) -> dict[str, int]:
             "other_chapter_id": other_ch,
         }
         for login in ("admin", "instructor"):
-            ids[login] = s.execute(text("SELECT id FROM users WHERE login_id=:l"), {"l": login}).scalar_one()
+            ids[login] = s.execute(
+                text("SELECT id FROM users WHERE email=:e"), {"e": f"{login}@example.com"}
+            ).scalar_one()
         for chapter_no in (1, 2, 3, 4):
             ids[f"chapter{chapter_no}"] = s.execute(
                 text("SELECT id FROM chapters WHERE course_id=:c AND chapter_no=:n"), {"c": course_id, "n": chapter_no}

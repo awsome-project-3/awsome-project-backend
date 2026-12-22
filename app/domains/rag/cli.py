@@ -24,6 +24,7 @@ from sqlalchemy import func, select, true
 from app.core.rag_config import Settings, get_settings
 from app.db.session import get_session_factory
 from app.domains.rag import repository as repo
+from app.domains.rag.dev_seed import DEV_ADMIN_EMAIL
 from app.domains.rag.models import ChunkEmbedding, Document, DocumentChunk, DocumentVersion
 from app.domains.rag.pipeline.embedding import build_embedder
 from app.domains.rag.pipeline.html_doc import FetchError, fetch_aws_doc
@@ -58,11 +59,11 @@ def _ingestion(settings: Settings) -> IngestionService:
     return IngestionService(get_session_factory(), build_storage(settings), build_embedder(settings), settings)
 
 
-def _actor(login_id: str) -> int:
+def _actor(email: str) -> int:
     with get_session_factory()() as s:
-        user = repo.get_user_by_login(s, login_id)
+        user = repo.get_user_by_email(s, email)
     if user is None or user.role != "ADMIN":
-        raise SystemExit(f"actor '{login_id}'는 존재하는 ADMIN 사용자여야 함")
+        raise SystemExit(f"actor '{email}'는 존재하는 ADMIN 사용자여야 함")
     return user.id
 
 
@@ -309,11 +310,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     p.add_argument("--input-dir", default=str(DEFAULT_INPUT))
     p.add_argument("--only", nargs="*")
-    p.add_argument("--actor", default="admin", help="created_by로 기록할 ADMIN login_id")
+    p.add_argument("--actor", default=DEV_ADMIN_EMAIL, help="created_by로 기록할 ADMIN 이메일")
     p.add_argument("--accept-changed", action="store_true", help="sha256이 manifest와 다른 PDF도 등록")
     p = sub.add_parser("reprocess")
     p.add_argument("--version-id", type=int, required=True)
-    p.add_argument("--actor", default="admin")
+    p.add_argument("--actor", default=DEV_ADMIN_EMAIL)
     p = sub.add_parser("verify", help="적재 결과 검증: 벡터 무결성과 manifest probe Hit@K")
     p.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     p.add_argument("--top-k", type=int, default=5)
