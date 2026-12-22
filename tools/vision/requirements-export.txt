@@ -1,0 +1,7 @@
+# YOLO ONNX export·양자화용 (PyTorch 포함, 백엔드 .venv와 분리해서 설치)
+# CPU 전용 torch: pip install -r requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
+ultralytics>=8.4
+onnx
+onnxslim
+onnxruntime
+psutil
