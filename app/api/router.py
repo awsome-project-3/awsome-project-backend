@@ -4,6 +4,7 @@ from app.api.dependencies import get_current_user
 from app.domains.auth.router import protected_router as auth_protected_router
 from app.domains.auth.router import router as auth_public_router
 from app.domains.content.router import router as content_router
+from app.domains.exam.router import router as exam_router
 from app.domains.harness.router import router as harness_router
 from app.domains.learning.router import router as learning_router
 from app.domains.rag.router import admin_router as rag_admin_router
@@ -17,6 +18,7 @@ public_router.include_router(auth_public_router)
 protected_router = APIRouter(dependencies=[Depends(get_current_user)])
 protected_router.include_router(auth_protected_router)
 protected_router.include_router(content_router)
+protected_router.include_router(exam_router)
 protected_router.include_router(harness_router)
 protected_router.include_router(learning_router)
 protected_router.include_router(tutor_router)
