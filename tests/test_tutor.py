@@ -158,6 +158,37 @@ def test_aws_docs_answer_when_materials_have_no_evidence(
     assert db.scalars(select(MessageCitation)).all() == []
 
 
+def test_aws_docs_are_used_when_answer_cites_no_material(
+    ask, search, model, monkeypatch
+):
+    model.replies["tutor"] = graph.NOT_FOUND
+
+    async def search_docs(query: str, limit: int) -> list[AwsDocument]:
+        model.replies["tutor"] = "수명 주기로 옮깁니다 [1]."
+        return await search.search_docs(query, limit)
+
+    monkeypatch.setattr(graph, "search_aws_docs", search_docs)
+    body = ask().json()
+    assert body["answer_source"] == "AWS_DOCS"
+    assert "- [1] [S3 docs](https://docs/s3)" in body["content"]
+    assert len(search.queries) == 1
+
+
+@pytest.mark.parametrize("docs", [[], AwsDocsError("down")])
+def test_first_answer_is_kept_when_aws_docs_have_nothing(ask, search, model, docs):
+    search.docs = docs
+    model.replies["tutor"] = "인용 없는 답변"
+    body = ask().json()
+    assert (body["content"], body["answer_source"]) == ("인용 없는 답변", None)
+    assert len(search.queries) == 1
+
+
+def test_uncited_answer_is_retried_only_once(ask, search, model):
+    model.replies["tutor"] = graph.NOT_FOUND
+    assert ask().json()["content"] == graph.NOT_FOUND
+    assert len(search.queries) == 1
+
+
 def test_no_evidence_is_answered_without_model(ask, search, model):
     search.rag = []
     search.docs = []
@@ -262,6 +293,19 @@ def test_previous_exchange_is_sent(ask, model):
     messages = model.calls[0]["messages"]
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
     assert messages[1]["content"] == "첫 질문"
+
+
+def test_follow_up_is_also_searched_with_previous_question(ask, search, model):
+    ask("S3 수명 주기가 뭐예요?")
+    search.requests.clear()
+    model.calls.clear()
+    ask("더 쉽게 설명해 줘")
+    assert {request[0].query for request in search.requests} == {
+        "더 쉽게 설명해 줘",
+        "S3 수명 주기가 뭐예요?\n더 쉽게 설명해 줘",
+    }
+    # 두 검색에 같은 자료가 나와도 한 번만 전달
+    assert "[2]" not in model.calls[0]["messages"][0]["content"]
 
 
 def test_exam_started_after_conversation_is_applied(ask, model, db):
