@@ -25,6 +25,9 @@ class SectionSummaryOut(BaseModel):
     estimated_minutes: int | None = Field(description="예상 학습 시간(분). 본문이 없으면 null")
     page_titles: list[str] = Field(description="쪽 제목 목록")
     has_content: bool = Field(description="본문 준비 여부. false면 본문 조회 시 404 CONTENT_NOT_READY")
+    locked: bool = Field(
+        description="잠김 여부. 이전 섹션을 모두 완료하지 않았으면 true이고 본문 조회 시 403 CONTENT_SECTION_LOCKED"
+    )
 
 
 class ChapterOut(BaseModel):
