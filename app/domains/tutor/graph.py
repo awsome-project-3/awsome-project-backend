@@ -1,4 +1,4 @@
-"""튜터 질의응답 그래프: 질문 검사 → 자료 검색 → 답변 생성."""
+"""튜터 질의응답 그래프: 질문 검사 → 학습 자료 검색 → 답변 생성, 근거가 없으면 AWS 문서 검색."""
 
 import asyncio
 import logging
@@ -31,6 +31,9 @@ MAX_STEPS = 10
 class SearchUnavailable(Exception):
     """학습 자료와 AWS 문서 검색이 모두 실패."""
 
+# 화면과 출처 판별에서 근거 목록을 찾는 기준
+SOURCES_HEADING = "\n\n**참고 자료**\n"
+
 
 @dataclass(frozen=True)
 class Source:
@@ -46,7 +49,6 @@ class TutorContext:
     db: Session
     harness: HarnessContext
     chapter_id: int
-    section_id: int
 
 
 class TutorState(TypedDict, total=False):
@@ -55,6 +57,7 @@ class TutorState(TypedDict, total=False):
     sources: list[Source]
     result: GuardedResult
     cited: list[Source]
+    docs_searched: bool
 
 
 def _check(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
@@ -63,35 +66,39 @@ def _check(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
     return {"result": result, "question": result.content}
 
 
-async def _search(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
-    context = runtime.context
-    results = await asyncio.gather(
-        search_materials(
-            context.harness.user_id,
-            context.harness.course_id,
-            context.chapter_id,
-            context.section_id,
-            state["question"],
-        ),
-        search_aws_docs(state["question"], AWS_DOCS_LIMIT),
-        return_exceptions=True,
-    )
-    for result in results:
-        if isinstance(result, (MaterialsError, AwsDocsError)):
-            logger.warning(
-                "tutor_search_failed request_id=%s error=%r",
-                context.harness.request_id,
-                result,
-            )
-        elif isinstance(result, BaseException):
-            raise result
+def _queries(state: TutorState) -> list[str]:
+    question = state["question"]
+    asked = [m["content"] for m in state["history"] if m["role"] == "user"]
+    if not asked:
+        return [question]
+    # "더 쉽게 설명해 줘"처럼 주제가 없는 질문도 찾도록 직전 질문을 붙여 한 번 더 검색.
+    # 붙인 것만 검색하면 주제를 바꾼 질문이 이전 주제로 검색됨
+    return [question, f"{asked[-1]}\n{question}"]
 
-    materials, documents = results
-    if isinstance(materials, MaterialsError) and isinstance(documents, AwsDocsError):
-        raise SearchUnavailable
-    sources = []
-    if not isinstance(materials, MaterialsError):
-        sources += [
+
+async def _search_materials(
+    state: TutorState, runtime: Runtime[TutorContext]
+) -> TutorState:
+    context = runtime.context
+    try:
+        results = await asyncio.gather(
+            *(
+                search_materials(
+                    context.harness.user_id,
+                    context.harness.course_id,
+                    context.chapter_id,
+                    query,
+                )
+                for query in _queries(state)
+            )
+        )
+    except MaterialsError as error:
+        _log_search_failure(context, error)
+        return {}
+    # 두 검색에 모두 나온 자료는 한 번만 사용
+    materials = {item.chunk_id: item for items in results for item in items}
+    return {
+        "sources": [
             Source(
                 title=f"{item.title} - {item.heading}" if item.heading else item.title,
                 content=item.content,
@@ -99,19 +106,47 @@ async def _search(state: TutorState, runtime: Runtime[TutorContext]) -> TutorSta
                 chunk_id=item.chunk_id,
                 score=item.score,
             )
-            for item in materials
+            for item in materials.values()
         ]
-    if not isinstance(documents, AwsDocsError):
-        sources += [
+    }
+
+
+async def _search_docs(
+    state: TutorState, runtime: Runtime[TutorContext]
+) -> TutorState:
+    context = runtime.context
+    try:
+        results = await asyncio.gather(
+            *(search_aws_docs(query, AWS_DOCS_LIMIT) for query in _queries(state))
+        )
+    except AwsDocsError as error:
+        _log_search_failure(context, error)
+        # 학습 자료 검색도 실패했으면 sources가 없음
+        if "sources" not in state:
+            raise SearchUnavailable from error
+        results = []
+    documents = {item.url: item for items in results for item in items}
+    return {
+        "sources": [
             Source(title=item.title, content=item.context or "", url=item.url)
-            for item in documents
-        ]
-    return {"sources": sources}
+            for item in documents.values()
+        ],
+        "docs_searched": True,
+    }
+
+
+def _log_search_failure(context: TutorContext, error: Exception) -> None:
+    logger.warning(
+        "tutor_search_failed request_id=%s error=%r", context.harness.request_id, error
+    )
 
 
 async def _answer(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
     sources = state["sources"]
     if not sources:
+        # AWS 문서도 없으면 학습 자료로 만든 답변 유지
+        if "cited" in state:
+            return {}
         return {"result": GuardedResult(passed=True, content=NOT_FOUND)}
 
     listing = "\n\n".join(
@@ -141,23 +176,38 @@ async def _answer(state: TutorState, runtime: Runtime[TutorContext]) -> TutorSta
             else f"- [{n}] {source.title}"
             for n, source in cited
         ]
-        content += "\n\n**참고 자료**\n" + "\n".join(lines)
+        content += SOURCES_HEADING + "\n".join(lines)
     return {
         "result": GuardedResult(passed=True, content=content),
         "cited": [source for _, source in cited],
     }
 
 
+def _after_answer(state: TutorState) -> str:
+    # 질문과 조금만 관련된 자료가 검색되면 인용 없이 "찾지 못했습니다"로 끝나므로 한 번 더 시도
+    unanswered = state["result"].passed and not state.get("cited")
+    return "search_docs" if unanswered and not state.get("docs_searched") else END
+
+
 _builder = StateGraph(TutorState, context_schema=TutorContext)
 _builder.add_node("check", _check)
-_builder.add_node("search", _search)
+_builder.add_node("search_materials", _search_materials)
+_builder.add_node("search_docs", _search_docs)
 _builder.add_node("answer", _answer)
 _builder.add_edge(START, "check")
 _builder.add_conditional_edges(
-    "check", lambda state: "search" if state["result"].passed else END, ["search", END]
+    "check",
+    lambda state: "search_materials" if state["result"].passed else END,
+    ["search_materials", END],
 )
-_builder.add_edge("search", "answer")
-_builder.add_edge("answer", END)
+# AWS 문서 검색은 약 3초가 걸려 학습 자료로 답할 수 없을 때만 실행
+_builder.add_conditional_edges(
+    "search_materials",
+    lambda state: "answer" if state.get("sources") else "search_docs",
+    ["answer", "search_docs"],
+)
+_builder.add_edge("search_docs", "answer")
+_builder.add_conditional_edges("answer", _after_answer, ["search_docs", END])
 _graph = _builder.compile()
 
 
