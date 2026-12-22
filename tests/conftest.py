@@ -13,6 +13,7 @@ from app.db.session import get_db
 from app.domains.harness.default_rules import register_default_rules
 from app.domains.harness.models import HarnessConfigVersion, HarnessRule, ModelSetting
 from app.domains.harness.repository import get_rules
+from app.domains.harness.review import create_checkpoint_tables
 from app.main import app
 
 
@@ -24,6 +25,7 @@ def engine():
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    create_checkpoint_tables(engine)
     yield engine
     engine.dispose()
 

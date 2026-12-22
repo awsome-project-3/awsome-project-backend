@@ -3,13 +3,14 @@
 from collections.abc import Sequence
 
 from pydantic import ValidationError
-from sqlalchemy import func
+from sqlalchemy import Row, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException
-from app.domains.harness import repository
+from app.domains.harness import repository, review
 from app.domains.harness.errors import HarnessErrorCode
+from app.domains.harness.llm import LlmError
 from app.domains.harness.models import (
     BlockReport,
     GuardrailDecision,
@@ -22,7 +23,12 @@ from app.domains.harness.schemas import (
     AnswerThreshold,
     BlockReportCreate,
     BlockReportDecision,
+    BlockReportDecisionCreate,
+    BlockReportDecisionRecord,
+    BlockReportList,
     BlockReportResponse,
+    BlockReportReview,
+    BlockReportSummary,
     HarnessRuleChangeResponse,
     HarnessRuleCreate,
     HarnessRuleListItem,
@@ -32,6 +38,10 @@ from app.domains.harness.schemas import (
     RuleThreshold,
     TokenThreshold,
 )
+from app.domains.tutor.answers import get_answer
+from app.domains.tutor.graph import SearchUnavailable
+from app.domains.tutor.materials import MaterialsRejected
+from app.domains.tutor.repository import get_active_exam_session_id
 
 # 여기에 없는 규칙은 모두 답변 검사 규칙
 THRESHOLDS: dict[str, type[RuleThreshold] | None] = {
@@ -58,10 +68,11 @@ def create_block_report(
 
     try:
         report = repository.add_report(db, event.id, user_id, payload.reason)
-        db.commit()
     except IntegrityError as error:
         db.rollback()
         raise AppException(HarnessErrorCode.HARNESS_ALREADY_REPORTED) from error
+    review.start_review(db, report)
+    db.commit()
     return _to_response(report, None)
 
 
@@ -71,11 +82,112 @@ def get_block_report(db: Session, user_id: int, report_id: int) -> BlockReportRe
         raise AppException(HarnessErrorCode.HARNESS_REPORT_NOT_FOUND)
     if report.reporter_id != user_id:
         raise AppException(HarnessErrorCode.HARNESS_REPORT_FORBIDDEN)
-    return _to_response(report, repository.get_decision(db, report.id))
+    decision = repository.get_decision(db, report.id)
+    hidden = (
+        decision is not None
+        and decision.reveal_after_exam
+        and get_active_exam_session_id(db, user_id) is not None
+    )
+    return _to_response(report, _to_decision(db, decision, hidden))
+
+
+def list_block_reports(db: Session, instructor_id: int) -> BlockReportList:
+    items = [
+        BlockReportSummary(**_summary(row))
+        for row in repository.list_reviews(db, instructor_id)
+    ]
+    return BlockReportList(
+        waiting_count=sum(item.status == review.WAITING for item in items), items=items
+    )
+
+
+def get_block_report_review(
+    db: Session, instructor_id: int, report_id: int
+) -> BlockReportReview:
+    row = repository.get_review(db, report_id)
+    if row is None:
+        raise AppException(HarnessErrorCode.HARNESS_REPORT_NOT_FOUND)
+    if row.instructor_id != instructor_id:
+        raise AppException(HarnessErrorCode.HARNESS_REVIEW_FORBIDDEN)
+    return BlockReportReview(
+        **_summary(row),
+        rule_description=row.HarnessRule.description,
+        occurred_at=row.HarnessEvent.occurred_at,
+        decision=_to_decision(db, repository.get_decision(db, report_id), hidden=False),
+    )
+
+
+def decide_block_report(
+    db: Session, instructor_id: int, report_id: int, payload: BlockReportDecisionCreate
+) -> BlockReportReview:
+    report = repository.lock_report(db, report_id)
+    get_block_report_review(db, instructor_id, report_id)
+    if report.status != review.WAITING:
+        raise AppException(HarnessErrorCode.HARNESS_ALREADY_DECIDED)
+    try:
+        review.resume_review(
+            db, report, instructor_id, payload.decision, payload.reason
+        )
+    except (LlmError, SearchUnavailable, MaterialsRejected) as error:
+        db.rollback()
+        raise AppException(HarnessErrorCode.HARNESS_REGENERATION_FAILED) from error
+    db.commit()
+    return get_block_report_review(db, instructor_id, report_id)
+
+
+def list_block_report_decisions(db: Session) -> list[BlockReportDecisionRecord]:
+    return [
+        BlockReportDecisionRecord(
+            **_summary(row),
+            decision=row.GuardrailDecision.decision,
+            decision_reason=row.GuardrailDecision.reason,
+            decided_by=row.GuardrailDecision.decided_by,
+            decided_at=row.GuardrailDecision.decided_at,
+        )
+        for row in repository.list_decisions(db)
+    ]
+
+
+def _summary(row: Row) -> dict:
+    return {
+        "id": row.BlockReport.id,
+        "status": row.BlockReport.status,
+        "created_at": row.BlockReport.created_at,
+        "course_id": row.HarnessEvent.course_id,
+        "course_title": row.course_title,
+        "context": row.HarnessEvent.context,
+        "rule_code": row.HarnessRule.rule_code,
+        "question": row.question,
+        "reason": row.BlockReport.reason,
+    }
+
+
+def _to_decision(
+    db: Session, decision: GuardrailDecision | None, hidden: bool
+) -> BlockReportDecision | None:
+    if decision is None:
+        return None
+    answer = answer_status = None
+    if decision.decision == review.FALSE_POSITIVE:
+        if decision.regenerated_message_id is None:
+            answer_status = "BLOCKED_AGAIN"
+        elif hidden:
+            answer_status = "AFTER_EXAM"
+        else:
+            answer_status = "READY"
+            answer = get_answer(db, decision.regenerated_message_id)
+    return BlockReportDecision(
+        decision=decision.decision,
+        reason=decision.reason,
+        decided_at=decision.decided_at,
+        answer_status=answer_status,
+        answer=answer and answer.content,
+        answer_source=answer and answer.source,
+    )
 
 
 def _to_response(
-    report: BlockReport, decision: GuardrailDecision | None
+    report: BlockReport, decision: BlockReportDecision | None
 ) -> BlockReportResponse:
     return BlockReportResponse(
         id=report.id,
@@ -83,12 +195,7 @@ def _to_response(
         reason=report.reason,
         status=report.status,
         created_at=report.created_at,
-        decision=decision
-        and BlockReportDecision(
-            decision=decision.decision,
-            reason=decision.reason,
-            decided_at=decision.decided_at,
-        ),
+        decision=decision,
     )
 
 

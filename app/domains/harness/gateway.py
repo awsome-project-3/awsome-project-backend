@@ -18,6 +18,8 @@ class HarnessContext:
     # 화면이 보낸 값이 아니라 서버의 응시 상태로 확인한 값만 전달
     exam_session_id: str | None = None
     trace_id: str | None = None
+    # 강사가 오탐으로 확정한 신고의 답변을 다시 만들 때 그 규칙 하나만 제외
+    exempt_rule_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -37,7 +39,7 @@ def check_question(
     """
     rules = repository.get_rules(db)
     if (
-        rules["DAILY-LIMIT"].enabled
+        _applies(rules["DAILY-LIMIT"], context)
         and context.daily_request_count
         > repository.get_model_setting(db, feature).learner_daily_limit
     ):
@@ -45,7 +47,7 @@ def check_question(
 
     question = _mask(rules, question)
     rule = rules["PROMPT-INJECTION"]
-    if rule.enabled and guardrails.is_injection(
+    if _applies(rule, context) and guardrails.is_injection(
         question, rule.threshold["block_phrases"], rule.threshold["allow_phrases"]
     ):
         return _block(db, rule, context)
@@ -75,7 +77,7 @@ async def guarded_completion(
 
     token_rule = rules["TOKEN-LIMIT"]
     max_tokens = None
-    if token_rule.enabled:
+    if _applies(token_rule, context):
         # 상한은 질문과 답변 토큰의 합계
         max_tokens = token_rule.threshold["max_tokens"] - llm.count_tokens(
             setting.primary_model, messages
@@ -84,7 +86,7 @@ async def guarded_completion(
             return _block(db, token_rule, context)
 
     completion = await llm.complete(setting, messages, max_tokens, context.request_id)
-    if token_rule.enabled and completion.truncated:
+    if _applies(token_rule, context) and completion.truncated:
         return _block(db, token_rule, context)
 
     violated = await _check_answer(db, rules, question, completion.content, context)
@@ -105,7 +107,7 @@ async def _check_answer(
         code: rule
         for code, rule in rules.items()
         if rule.stage == "POST_CALL"
-        and rule.enabled
+        and _applies(rule, context)
         and (context.exam_session_id or not rule.threshold["exam_only"])
     }
     if not answer_rules:
@@ -130,6 +132,10 @@ async def _check_answer(
     return None
 
 
+def _applies(rule: HarnessRule, context: HarnessContext) -> bool:
+    return rule.enabled and rule.rule_code != context.exempt_rule_code
+
+
 def _mask(rules: dict[str, HarnessRule], text: str) -> str:
     if not rules["PII-MASK"].enabled:
         return text
@@ -151,7 +157,6 @@ def _block(db: Session, rule: HarnessRule, context: HarnessContext) -> GuardedRe
             trace_id=context.trace_id,
         ),
     )
-    db.commit()
     return GuardedResult(
         passed=False,
         content=rule.threshold["block_message"],

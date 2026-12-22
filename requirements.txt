@@ -9,6 +9,7 @@ psycopg[binary]
 pgvector
 
 langgraph
+langgraph-checkpoint-postgres
 litellm
 boto3
 

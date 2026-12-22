@@ -208,7 +208,8 @@ _builder.add_conditional_edges(
 )
 _builder.add_edge("search_docs", "answer")
 _builder.add_conditional_edges("answer", _after_answer, ["search_docs", END])
-_graph = _builder.compile()
+# 신고 검토 그래프 안에서 실행돼도 그쪽 체크포인터를 물려받지 않도록 끔
+_graph = _builder.compile(checkpointer=False)
 
 
 async def run_tutor(

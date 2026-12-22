@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import Row, Select, column, func, select, table
 from sqlalchemy.orm import Session
 
 from app.domains.harness.models import (
@@ -16,6 +16,10 @@ from app.domains.harness.models import (
     HarnessRuleChange,
     ModelSetting,
 )
+
+# 다른 도메인의 테이블
+_courses = table("courses", column("id"), column("title"), column("instructor_id"))
+_messages = table("tutor_messages", column("id"), column("content"))
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,49 @@ def get_blocks(db: Session, request_ids: Sequence[str]) -> dict[str, BlockRow]:
 
 def get_report(db: Session, report_id: int) -> BlockReport | None:
     return db.get(BlockReport, report_id)
+
+
+def lock_report(db: Session, report_id: int) -> BlockReport | None:
+    """같은 신고의 결정을 한 번에 하나씩 처리."""
+    return db.get(BlockReport, report_id, with_for_update=True, populate_existing=True)
+
+
+def _select_reviews(*columns: object) -> Select:
+    return (
+        select(
+            BlockReport,
+            HarnessEvent,
+            HarnessRule,
+            _courses.c.title.label("course_title"),
+            _courses.c.instructor_id,
+            _messages.c.content.label("question"),
+            *columns,
+        )
+        .join(HarnessEvent, HarnessEvent.id == BlockReport.event_id)
+        .join(HarnessRule, HarnessRule.id == HarnessEvent.rule_id)
+        .join(_courses, _courses.c.id == HarnessEvent.course_id)
+        .join(_messages, _messages.c.id == HarnessEvent.message_id)
+    )
+
+
+def get_review(db: Session, report_id: int) -> Row | None:
+    return db.execute(_select_reviews().where(BlockReport.id == report_id)).first()
+
+
+def list_reviews(db: Session, instructor_id: int) -> Sequence[Row]:
+    return db.execute(
+        _select_reviews()
+        .where(_courses.c.instructor_id == instructor_id)
+        .order_by(BlockReport.id.desc())
+    ).all()
+
+
+def list_decisions(db: Session) -> Sequence[Row]:
+    return db.execute(
+        _select_reviews(GuardrailDecision)
+        .join(GuardrailDecision, GuardrailDecision.report_id == BlockReport.id)
+        .order_by(GuardrailDecision.id.desc())
+    ).all()
 
 
 def get_decision(db: Session, report_id: int) -> GuardrailDecision | None:
