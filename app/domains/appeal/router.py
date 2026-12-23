@@ -71,8 +71,8 @@ def list_appeals(user: Instructor, db: Db) -> AppealReviewList:
 
 @router.get(
     "/corrections",
-    summary="문항 정정 요청 조회",
-    description="강사가 정정을 승인한 이의신청. 정정 대기 먼저, 오래된 순",
+    summary="이의신청 처리 결과 조회",
+    description="강사가 결정한 모든 이의신청. 문항 정정 대기 먼저, 오래된 순",
     responses=error_responses(AuthErrorCode.AUTH_REQUIRED, AuthErrorCode.AUTH_ADMIN_REQUIRED),
 )
 def list_corrections(user: Admin, db: Db) -> AppealReviewList:

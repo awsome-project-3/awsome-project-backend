@@ -71,6 +71,17 @@ def get_unfinished_set(db: Session, user_id: int, chapter_id: int) -> PracticeSe
     )
 
 
+def list_latest_sets(db: Session, user_id: int) -> Sequence[PracticeSet]:
+    """단원마다 가장 최근에 끝낸 풀이와 푸는 중인 풀이."""
+    unfinished = PracticeSet.finished_at.is_(None)
+    return db.scalars(
+        select(PracticeSet)
+        .where(PracticeSet.user_id == user_id, PracticeSet.kind == "PRACTICE")
+        .distinct(PracticeSet.chapter_id, unfinished)
+        .order_by(PracticeSet.chapter_id, unfinished, PracticeSet.id.desc())
+    ).all()
+
+
 def get_set(db: Session, set_id: int, *, lock: bool = False) -> PracticeSet | None:
     return db.get(PracticeSet, set_id, with_for_update=lock, populate_existing=lock)
 

@@ -14,7 +14,7 @@ from app.core.exceptions import AppException
 from app.domains.appeal import repository
 from app.domains.appeal.errors import AppealErrorCode
 from app.domains.appeal.models import Appeal
-from app.domains.appeal.review import APPROVED, RESOLVED, WAITING, resume_appeal, start_appeal
+from app.domains.appeal.review import APPROVED, REJECTED, RESOLVED, WAITING, resume_appeal, start_appeal
 from app.domains.appeal.schemas import (
     AppealCorrectionCreate,
     AppealCreate,
@@ -51,7 +51,8 @@ def list_reviews(db: Session, instructor_id: int) -> AppealReviewList:
 
 
 def list_corrections(db: Session) -> AppealReviewList:
-    return _to_list(repository.list_reviews(db, statuses=(APPROVED, RESOLVED)), APPROVED)
+    decided = repository.list_reviews(db, statuses=(APPROVED, RESOLVED, REJECTED))
+    return _to_list(decided, APPROVED)
 
 
 def correct(

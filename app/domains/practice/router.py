@@ -15,6 +15,7 @@ from app.domains.practice.schemas import (
     PracticeAnswerCreate,
     PracticeSetCreate,
     PracticeSetOut,
+    PracticeSetSummaryOut,
 )
 
 router = APIRouter(
@@ -43,6 +44,16 @@ Student = Annotated[CurrentUser, Depends(require_student)]
 )
 def start_practice_set(payload: PracticeSetCreate, user: Student, db: Db) -> PracticeSetOut:
     return service.start_set(db, user.id, payload.chapter_id)
+
+
+@router.get(
+    "",
+    summary="단원별 최근 풀이 조회",
+    description="단원마다 가장 최근에 끝낸 풀이와 푸는 중인 풀이. 문제와 정답은 제외",
+    responses=error_responses(AuthErrorCode.AUTH_REQUIRED, AuthErrorCode.AUTH_STUDENT_REQUIRED),
+)
+def list_practice_sets(user: Student, db: Db) -> list[PracticeSetSummaryOut]:
+    return service.list_latest_sets(db, user.id)
 
 
 @router.get(

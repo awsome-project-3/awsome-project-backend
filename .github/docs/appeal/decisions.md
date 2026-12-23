@@ -57,7 +57,7 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | `GET /api/appeals/me` | 수강생 | 내 신청과 결과. 문제로 이동할 `set_id`, `question_id`, `stem` 포함 |
 | `GET /api/appeals` | 강사 | 담당 강의의 신청 목록과 상세 |
 | `POST /api/appeals/{appeal_id}/decisions` | 강사 | 결정. `decision`, `reason`, 승인 시 `corrected_option_id` |
-| `GET /api/appeals/corrections` | 관리자 | 강사가 승인한 문항 정정 요청 목록과 상세 |
+| `GET /api/appeals/corrections` | 관리자 | 강사가 결정한 모든 이의신청과 상세. 문항 정정 대기 먼저 |
 | `POST /api/appeals/{appeal_id}/correction` | 관리자 | 문항 정정. 모든 선택지의 `explanations` |
 
 ## 오류 코드

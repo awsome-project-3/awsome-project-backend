@@ -15,6 +15,7 @@
 - 문제 원본은 `content/aws-saa/practice/questions.json`. 정답이 튜터 검색에 나오지 않도록 RAG에 적재하지 않음
 - 고정 문제는 `ai_questions.generated_model`에 `FIXED` 저장
 - 한 번에 3문제. 풀던 문제가 있으면 이어서 풀고, 모두 풀면 다음에 새로 시작
+- 재응시는 횟수 제한 없음. 화면에는 단원마다 가장 최근 결과만 표시. 이전 풀이는 이의신청이 참조하므로 DB에 유지
 - 완료한 단원(`chapter_progress.status = 'COMPLETED'`)의 문제만 풀이 가능
 - 채점은 정답 선택지와 비교. AI 호출 없음
 - **정답, 해설, 근거는 답을 제출한 문제에만 제공.** 제출한 답은 변경 불가
@@ -39,10 +40,11 @@ python -m app.domains.practice.seed
 | 메서드와 경로 | 용도 |
 | --- | --- |
 | `POST /api/practice-sets` | 풀이 시작 또는 이어서 풀기. 요청 `chapter_id` |
+| `GET /api/practice-sets` | 단원마다 가장 최근에 끝낸 풀이와 푸는 중인 풀이. 점수만 제공 |
 | `GET /api/practice-sets/{practice_set_id}` | 풀이 조회 |
 | `POST /api/practice-sets/{practice_set_id}/answers` | 문제 하나의 답 제출과 채점. 요청 `question_id`, `option_id` |
 
-세 API 모두 문제와 채점 현황을 포함한 풀이 전체 반환.
+목록을 제외한 세 API는 문제와 채점 현황을 포함한 풀이 전체 반환.
 
 ## 오류 코드
 

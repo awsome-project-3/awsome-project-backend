@@ -103,7 +103,13 @@ def test_approval_corrects_only_the_applicants_score(client, login, solved, star
 
 def test_rejection_keeps_the_score(client, login, solved):
     created = appeal(client, solved).json()
-    assert decide(client, login, created["id"], decision="REJECT").json()["status"] == "REJECTED"
+    # 강사가 결정하기 전에는 관리자에게 표시하지 않음
+    login(ADMIN, "ADMIN")
+    assert client.get(f"{URL}/corrections").json()["items"] == []
+    rejected = decide(client, login, created["id"], decision="REJECT").json()
+    assert rejected["status"] == "REJECTED"
+    login(ADMIN, "ADMIN")
+    assert client.get(f"{URL}/corrections").json() == {"waiting_count": 0, "items": [rejected]}
     login(STUDENT)
     assert client.get(f"{PRACTICE_URL}/{solved['id']}").json()["correct_count"] == 0
 
