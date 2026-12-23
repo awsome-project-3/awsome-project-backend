@@ -67,6 +67,37 @@ class MyEnrollmentRow:
     completed_sections: int
 
 
+@dataclass(frozen=True)
+class CourseRow:
+    course_id: int
+    course_code: str
+    course_title: str
+    total_chapters: int
+    total_sections: int
+    enrolled: bool
+
+
+def list_active_courses(db: Session, user_id: int) -> list[CourseRow]:
+    """수강 신청을 받는 강의(ACTIVE)와 단원·섹션 수, 학생의 수강 여부. 강의 ID 순."""
+    total_chapters = (
+        select(func.count()).select_from(chapters_t).where(chapters_t.c.course_id == courses_t.c.id).scalar_subquery()
+    )
+    total_sections = (
+        select(func.count())
+        .select_from(sections_t)
+        .join(chapters_t, chapters_t.c.id == sections_t.c.chapter_id)
+        .where(chapters_t.c.course_id == courses_t.c.id)
+        .scalar_subquery()
+    )
+    enrolled = exists().where(enrollments_t.c.user_id == user_id, enrollments_t.c.course_id == courses_t.c.id)
+    stmt = (
+        select(courses_t.c.id, courses_t.c.code, courses_t.c.title, total_chapters, total_sections, enrolled)
+        .where(courses_t.c.status == COURSE_ACTIVE)
+        .order_by(courses_t.c.id)
+    )
+    return [CourseRow(*row) for row in db.execute(stmt).all()]
+
+
 def course_exists(db: Session, course_id: int) -> bool:
     return bool(db.scalar(select(exists().where(courses_t.c.id == course_id))))
 

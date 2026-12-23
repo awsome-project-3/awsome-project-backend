@@ -39,5 +39,18 @@ class EnrollmentOut(BaseModel):
     percent: int = Field(description="진도율(%). 진도 조회 API의 percent와 같은 값", examples=[43])
 
 
+class CourseOut(BaseModel):
+    course_id: int = Field(description="강의 ID")
+    course_code: str = Field(description="강의 코드", examples=["AWS-SAA"])
+    course_title: str = Field(description="강의 이름")
+    total_chapters: int = Field(description="강의의 전체 단원 수")
+    total_sections: int = Field(description="강의의 전체 섹션 수")
+    enrolled: bool = Field(description="로그인한 수강생의 수강 신청 여부")
+
+
+class CourseListOut(BaseModel):
+    items: list[CourseOut] = Field(description="수강 신청을 받는 강의 목록. 강의 ID 순")
+
+
 class MyEnrollmentsOut(BaseModel):
     items: list[EnrollmentOut] = Field(description="수강 신청한 강의 목록. 최근 신청 순")

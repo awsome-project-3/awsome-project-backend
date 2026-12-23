@@ -61,33 +61,33 @@ D:/yolo-data/
 1. 환경 구성(백엔드 `.venv`와 분리)
 
    ```bash
-   python -m venv tools/vision/.venv
-   tools/vision/.venv/Scripts/python -m pip install -r tools/vision/requirements.txt
-   tools/vision/.venv/Scripts/python -m pip install -r tools/vision/requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
+   python -m venv tools/yolo/.venv
+   tools/yolo/.venv/Scripts/python -m pip install -r tools/yolo/requirements.txt
+   tools/yolo/.venv/Scripts/python -m pip install -r tools/yolo/requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
    ```
 
 2. 영상에서 평가·보정 이미지 추출(0.5초 간격, 앞 2초 제외)
 
    ```bash
-   tools/vision/.venv/Scripts/python tools/vision/extract_frames.py --root D:/yolo-data --interval 0.5
+   tools/yolo/.venv/Scripts/python tools/yolo/extract_frames.py --root D:/yolo-data --interval 0.5
    ```
 
 3. FP32 ONNX 변환(`format=onnx, imgsz=320, dynamic=False, simplify=True`)
 
    ```bash
-   tools/vision/.venv/Scripts/python tools/vision/export_onnx.py --root D:/yolo-data
+   tools/yolo/.venv/Scripts/python tools/yolo/export_onnx.py --root D:/yolo-data
    ```
 
 4. 정적 INT8 양자화(QDQ, 가중치 QInt8 채널별, 활성값 QUInt8, MinMax, 출력부 끝 노드 제외)
 
    ```bash
-   tools/vision/.venv/Scripts/python tools/vision/quantize.py --root D:/yolo-data
+   tools/yolo/.venv/Scripts/python tools/yolo/quantize.py --root D:/yolo-data
    ```
 
 5. 성능 측정(예열 10회 후 200회, 3회 반복). 다른 프로그램을 끈 상태에서 실행한다
 
    ```bash
-   tools/vision/.venv/Scripts/python tools/vision/benchmark.py --root D:/yolo-data --repeat 3
+   tools/yolo/.venv/Scripts/python tools/yolo/benchmark.py --root D:/yolo-data --repeat 3
    ```
 
 `--models yolov8n`처럼 모델을 골라 실행할 수 있다. 각 단계의 설정과 버전은 `models/export_manifest.json`, `models/quantize_manifest.json`, `results/benchmark.json`에 기록된다.

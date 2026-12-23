@@ -9,9 +9,9 @@
   = [cx, cy, w, h, class 80개 점수], imgsz 320이면 N = 2100. 후처리에서 NMS가 필요하다.
 
 사용 예:
-  python -m venv tools/vision/.venv
-  tools/vision/.venv/Scripts/python -m pip install -r tools/vision/requirements-export.txt
-  tools/vision/.venv/Scripts/python tools/vision/export_onnx.py --root D:/yolo-data
+  python -m venv tools/yolo/.venv
+  tools/yolo/.venv/Scripts/python -m pip install -r tools/yolo/requirements-export.txt
+  tools/yolo/.venv/Scripts/python tools/yolo/export_onnx.py --root D:/yolo-data
 """
 
 import argparse

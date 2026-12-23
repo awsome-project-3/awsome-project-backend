@@ -19,7 +19,7 @@
 결과: {root}/results/benchmark.json, {root}/results/benchmark.md
 
 사용 예:
-  tools/vision/.venv/Scripts/python tools/vision/benchmark.py --root D:/yolo-data
+  tools/yolo/.venv/Scripts/python tools/yolo/benchmark.py --root D:/yolo-data
 """
 
 import argparse

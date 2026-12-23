@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import CurrentUser, get_current_user
 from app.db.base import Base
 from app.db.session import get_db
+from app.domains.exam.answer_store import MemoryAnswerStore, get_answer_store
 from app.domains.harness.default_rules import register_default_rules
 from app.domains.harness.models import HarnessConfigVersion, HarnessRule, ModelSetting
 from app.domains.harness.repository import get_rules
@@ -115,3 +116,11 @@ def login(client: TestClient) -> Callable[[int, str], None]:
         app.dependency_overrides[get_current_user] = lambda: CurrentUser(user_id, role)
 
     return _login
+
+
+@pytest.fixture
+def answer_store(client: TestClient) -> MemoryAnswerStore:
+    """모의시험 임시 답안 저장소(Redis) 대신 메모리 저장소 사용."""
+    store = MemoryAnswerStore()
+    app.dependency_overrides[get_answer_store] = lambda: store
+    return store
