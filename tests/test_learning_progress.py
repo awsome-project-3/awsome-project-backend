@@ -209,6 +209,31 @@ def test_course_list_shows_active_courses_with_enrollment(client, login) -> None
     assert [item["enrolled"] for item in client.get("/api/courses").json()["items"]] == [False, False]
 
 
+@pytest.mark.parametrize(
+    ("keyword", "expected"),
+    [
+        ("강의 1", [COURSE]),  # 이름 부분 일치
+        ("aws", [COURSE]),  # 코드, 대소문자 구분 없음
+        ("  강의  ", [COURSE, OTHER_COURSE]),  # 앞뒤 공백 무시
+        ("   ", [COURSE, OTHER_COURSE]),  # 공백만이면 전체
+        ("강의 3", []),  # ACTIVE가 아닌 강의는 검색해도 제외
+        ("%", []),  # 와일드카드 문자는 글자 그대로
+        ("_", []),
+        ("없는 강의", []),
+    ],
+)
+def test_course_list_filters_by_keyword(client, login, keyword, expected) -> None:
+    login(STUDENT)
+    res = client.get("/api/courses", params={"keyword": keyword})
+    assert res.status_code == 200
+    assert [item["course_id"] for item in res.json()["items"]] == expected
+
+
+def test_course_list_keyword_too_long_is_rejected(client, login) -> None:
+    login(STUDENT)
+    assert client.get("/api/courses", params={"keyword": "a" * 101}).status_code == 422
+
+
 def test_course_list_reflects_new_enrollment(client, login) -> None:
     login(STUDENT)
     client.post(f"/api/courses/{OTHER_COURSE}/enrollment")
