@@ -13,7 +13,6 @@ class HarnessErrorCode(ErrorCode):
     HARNESS_ALREADY_REPORTED = (409, "이미 신고한 차단 건입니다.")
     HARNESS_REPORT_NOT_FOUND = (404, "신고를 찾을 수 없습니다.")
     HARNESS_REPORT_FORBIDDEN = (403, "본인의 신고만 조회할 수 있습니다.")
-    HARNESS_REVIEW_FORBIDDEN = (403, "담당 강의의 신고만 검토할 수 있습니다.")
     HARNESS_ALREADY_DECIDED = (409, "이미 결정한 신고입니다.")
     HARNESS_REGENERATION_FAILED = (
         503,

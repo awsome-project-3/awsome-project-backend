@@ -11,12 +11,12 @@
 | LLM 호출 | LiteLLM 설정, 관문 함수 | - |
 | 가드레일 | 호출 전·후 검사, 실행 제한, 차단 이벤트 기록, 하네스 규칙 관리 API (목록 조회·수정·변경 이력) | 하네스 규칙 관리 화면 |
 | 오탐 판정 | 판정 에이전트, 판정 근거 기록 | - |
-| 차단 신고 | `interrupt()`·재개, 오탐 확정 후 1회 예외·재생성, 시험 종료 후 공개, 신고·결과 조회·강사 결정·승인 내역 조회 API | 신고 버튼·결과 화면, 강사 검토 화면, 관리자 승인 내역 화면 |
+| 차단 신고 | `interrupt()`·재개, 오탐 확정 후 1회 예외·재생성, 시험 종료 후 공개, 신고·결과 조회·관리자 결정·차단 기록 조회 API | 신고 버튼·결과 화면, 관리자 차단 기록·검토 화면 |
 | 규칙 개선 | 반복 오탐 → 개선 검토 목록 등록 (자동 변경 없음) | 목록 표시 |
 | 평가 | 평가 문제 30개·스크립트, 모델 비교, 판정 이벤트 20개 정확도 | 결과 표시 (관리자 메뉴, Grafana) |
 | 관측 | Hook·OpenTelemetry 계측, 지표 수집 | 통합 대시보드 (T-59) |
 
-- 차단 신고 흐름: 학생 신고 → **강사**가 실제 문제인지 검토·승인 → **관리자**가 승인 내역을 확인하고 저장된 정보(하네스 규칙 등) 업데이트
+- 차단 신고 흐름: 학생 신고 → **관리자**가 검토해 차단 유지 또는 오탐 확정 → 필요하면 하네스 규칙 수정. 강사는 하네스 기록을 볼 수 없고 문제 이의신청만 검토
 - 규칙 운영값은 DB에서 매 요청 조회. 기본값 등록과 설정 저장 방식은 T-76(백엔드) 규칙 따름
 
 ## 담당 작업
@@ -68,7 +68,6 @@
 | `HARNESS_ALREADY_REPORTED` | 409 | 이미 신고한 차단 건 |
 | `HARNESS_REPORT_NOT_FOUND` | 404 | 조회할 신고 없음 |
 | `HARNESS_REPORT_FORBIDDEN` | 403 | 본인의 신고가 아님 |
-| `HARNESS_REVIEW_FORBIDDEN` | 403 | 담당 강의의 신고가 아님 |
 | `HARNESS_ALREADY_DECIDED` | 409 | 이미 결정한 신고 |
 | `HARNESS_REGENERATION_FAILED` | 503 | 답변 재생성 실패. 결정도 저장하지 않음 |
 | `HARNESS_RULE_NOT_FOUND` | 404 | 수정하거나 이력을 조회할 규칙 없음 |
@@ -132,22 +131,21 @@ python -m app.domains.harness.default_rules <관리자 사용자 ID>
 
 | 메서드와 경로 | 용도 | 권한 |
 | --- | --- | --- |
-| `POST /api/block-reports` | 신고. 검토 그래프를 시작하고 강사 결정 대기 지점에서 중단 | 수강생, 본인의 차단 건 |
-| `GET /api/block-reports` | 담당 강의의 신고 목록과 결정 대기 건수 | 강사 |
-| `GET /api/block-reports/{report_id}` | 수강생은 신고 결과, 강사는 상세 정보 | 신고한 수강생, 담당 강사 |
-| `POST /api/block-reports/{report_id}/decisions` | 결정 저장. 중단한 그래프를 같은 `thread_id`로 재개 | 담당 강사 |
-| `GET /api/block-report-decisions` | 강사 결정 내역 (최신순) | 관리자 |
+| `POST /api/block-reports` | 신고. 검토 그래프를 시작하고 관리자 결정 대기 지점에서 중단 | 수강생, 본인의 차단 건 |
+| `GET /api/block-reports/{report_id}` | 신고 결과 | 신고한 수강생 |
+| `POST /api/block-reports/{report_id}/decisions` | 결정 저장. 중단한 그래프를 같은 `thread_id`로 재개 | 관리자 |
+| `GET /api/harness-events` | 최근 30일 차단 기록과 신고·결정 (최신순). 결정을 기다리는 신고는 기간과 관계없이 포함 | 관리자 |
 
-- 그래프 위치는 `app/domains/harness/review.py`. 순서는 강사 결정 대기(`interrupt()`) → 결정 저장 → 답변 재생성. `KEEP_BLOCK`이면 재생성 생략
-- `block_reports.status`는 신고 시 `WAITING_INSTRUCTOR`, 결정 후 `DECIDED`. 그래프의 `thread_id`는 `hitl_thread_id`에 저장
-- 담당 강사는 `courses.instructor_id`로 확인
+- 그래프 위치는 `app/domains/harness/review.py`. 순서는 관리자 결정 대기(`interrupt()`) → 결정 저장 → 답변 재생성. `KEEP_BLOCK`이면 재생성 생략
+- `block_reports.status`는 신고 시 `WAITING_ADMIN`, 결정 후 `DECIDED`. 그래프의 `thread_id`는 `hitl_thread_id`에 저장
+- 신고하지 않은 차단 건은 기록만 제공하며 결정할 수 없음
 - 같은 신고의 결정은 행 잠금으로 하나씩 처리하고 두 번째 요청은 `409`
-- 체크포인트와 결정은 같은 트랜잭션에 저장. 모델 오류로 재생성에 실패하면 모두 되돌리므로 강사가 다시 결정 가능
+- 체크포인트와 결정은 같은 트랜잭션에 저장. 모델 오류로 재생성에 실패하면 모두 되돌리므로 관리자가 다시 결정 가능
 - 재생성할 때 신고된 규칙 하나만 제외(`HarnessContext.exempt_rule_code`). 다른 규칙에 걸리면 답변 없이 `answer_status`가 `BLOCKED_AGAIN`
 - 시험 중 차단된 질문의 답변은 수강생의 시험이 끝난 뒤 공개(`reveal_after_exam`). 그 전에는 `AFTER_EXAM`. 시험이 끝난 뒤 공개하므로 시험 전용 규칙은 적용하지 않음
 - 질문 당시 단원을 저장하지 않으므로 결정 시점의 완료한 단원과 현재 단원에서 검색
 - 다시 만든 답변은 신고 결과로만 제공하고 대화 기록과 다음 질문의 이전 대화에서는 제외
-- 차단된 원래 답변은 저장하지 않으므로 강사에게는 질문만 제공
+- 차단된 원래 답변은 저장하지 않으므로 관리자에게는 질문만 제공
 
 체크포인트 테이블은 LangGraph가 관리. 배포할 때 한 번 실행하며 다시 실행해도 안전
 

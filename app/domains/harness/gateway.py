@@ -18,7 +18,7 @@ class HarnessContext:
     # 화면이 보낸 값이 아니라 서버의 응시 상태로 확인한 값만 전달
     exam_session_id: str | None = None
     trace_id: str | None = None
-    # 강사가 오탐으로 확정한 신고의 답변을 다시 만들 때 그 규칙 하나만 제외
+    # 관리자가 오탐으로 확정한 신고의 답변을 다시 만들 때 그 규칙 하나만 제외
     exempt_rule_code: str | None = None
 
 
