@@ -77,8 +77,38 @@ flowchart LR
 | DB 구조 변경 | `alembic revision -m "설명"`으로 파일 생성 후 PR에 포함. 적용은 배포 시 자동 실행 |
 | 컬럼 삭제·이름 변경 | 새 컬럼 추가 → 코드 전환 → 다음 배포에서 기존 컬럼 삭제 |
 
+## 이미지 취약점 조치
+
+ECR이 업로드된 이미지의 OS 패키지를 공개 취약점 목록(CVE)과 자동 비교. 2026-12-23 첫 업로드에서 기본 이미지의 OS 패키지에 CRITICAL·HIGH 발견
+
+| 이미지 | 발견 위치 | 현재 판단 |
+| --- | --- | --- |
+| API | `perl`, `util-linux` | 우리 코드가 직접 사용하지 않는 OS 패키지 |
+| RAG Lambda | `glibc`, `krb5`, `sqlite` 등 | AWS 공식 이미지에 포함. 외부 직접 접속 경로 없음 |
+
+- 패키지 종류를 기준으로 한 판단이며 취약점별 상세 분석은 미실시
+- 피해를 줄이는 현재 설정: API는 관리자 권한 없는 사용자로 실행, CloudFront를 거친 요청만 허용, 최소 AWS 권한
+
+### 조치 순서
+
+1. 기본 이미지 업데이트: 최신 `python:3.14-slim`, `public.ecr.aws/lambda/python:3.14`로 다시 빌드
+2. 해결되지 않으면 OS 패키지 업데이트를 라이브러리 설치 전에 추가
+
+   | 파일 | 추가할 명령 |
+   | --- | --- |
+   | `Dockerfile` | `RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*` |
+   | `Dockerfile.lambda` | `RUN dnf upgrade -y && dnf clean all` |
+
+3. 사용하지 않는 패키지 제거 또는 더 작은 기본 이미지 검토
+4. PR의 CI `image` 통과 확인 후 병합, ECR 검사 결과 재확인
+
+- 조치 시점: 발표 후. 실사용자 공개 전 필수
+- 검사 결과 확인 방법은 인프라 저장소의 확장 계획 문서 참조
+
+
 ## 남은 작업
 
+- [ ] 기본 이미지 취약점 조치 ([조치 순서](#조치-순서))
 - [ ] `develop` 룰셋에 `verify`, `image` 통과 필수 추가
 - [ ] ECR 업로드 후 인프라 저장소 이미지 태그 갱신 자동화 (방식 협의 필요)
 - [ ] Lambda 생성 후 `update-function-code` 단계 추가
