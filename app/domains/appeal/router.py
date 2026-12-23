@@ -85,7 +85,7 @@ def list_corrections(user: Admin, db: Db) -> AppealReviewList:
     status_code=status.HTTP_201_CREATED,
     summary="문항 정정",
     description="강사가 정한 정답과 입력한 해설을 문항에 반영하고 이력 저장."
-    " 같은 정답으로 정정을 기다리는 신청도 함께 완료",
+    " 신청한 학생의 점수도 함께 정정. 같은 정답으로 정정을 기다리는 신청도 함께 완료",
     responses=error_responses(
         AuthErrorCode.AUTH_REQUIRED,
         AuthErrorCode.AUTH_ADMIN_REQUIRED,
@@ -105,7 +105,7 @@ def correct_question(
     "/{appeal_id}/correction/rejection",
     status_code=status.HTTP_201_CREATED,
     summary="문항 정정 거절",
-    description="강사가 승인한 정정을 사유와 함께 거절. 문항은 그대로 두고 학생의 점수를 원래대로 되돌림."
+    description="강사가 승인한 정정을 사유와 함께 거절. 문항과 학생의 점수는 그대로 유지."
     " 같은 정답으로 정정을 기다리는 신청도 함께 거절",
     responses=error_responses(
         AuthErrorCode.AUTH_REQUIRED,
@@ -125,7 +125,7 @@ def reject_correction(
     "/{appeal_id}/decisions",
     status_code=status.HTTP_201_CREATED,
     summary="이의신청 결정",
-    description="정정을 승인하면 신청한 학생의 점수만 정정. 결정은 변경 불가",
+    description="정정을 승인하면 관리자가 확인한 뒤 신청한 학생의 점수에 반영. 결정은 변경 불가",
     responses=error_responses(
         AuthErrorCode.AUTH_REQUIRED,
         AuthErrorCode.AUTH_INSTRUCTOR_REQUIRED,

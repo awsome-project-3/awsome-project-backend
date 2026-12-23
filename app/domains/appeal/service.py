@@ -1,9 +1,9 @@
 """이의신청 업무 규칙.
 
 - 본인이 제출한 답에 한 번만 신청 가능
-- 강사가 결정하기 전까지 기존 점수 유지. 승인하면 신청한 학생의 점수만 정정
+- 강사가 결정하기 전까지 기존 점수 유지. 강사가 승인해도 관리자가 정정해야 신청한 학생의 점수에 반영
 - 문항의 정답은 강사가 정하고, 관리자는 확인 후 정답과 해설 반영
-- 최종 권한은 관리자. 정정을 거절하면 강사 승인으로 오른 점수도 되돌림
+- 최종 권한은 관리자. 정정을 거절하면 문항과 점수 모두 유지
 """
 
 import uuid
@@ -38,7 +38,7 @@ from app.domains.appeal.schemas import (
     AppealReviewOut,
 )
 from app.domains.practice.models import AiQuestion, PracticeAnswer
-from app.domains.practice.service import correct_question, revert_answer
+from app.domains.practice.service import correct_answer, correct_question
 
 
 def create_appeal(db: Session, user_id: int, payload: AppealCreate) -> AppealOut:
@@ -79,11 +79,13 @@ def correct(
     if explanations.keys() != {option.id for option in review.options}:
         raise AppException(AppealErrorCode.APPEAL_INVALID_EXPLANATIONS)
     label = appeal.decision.corrected_answer
+    option_id = next(option.id for option in review.options if option.label == int(label))
     correct_question(
         db, review.question_id, int(label), explanations, admin_id, appeal.decision.id
     )
     for same in repository.list_same_corrections(db, review.question_id, label, APPROVED):
         same.status = RESOLVED
+        correct_answer(db, same.answer_id, option_id)
     db.commit()
     return _get_review(db, appeal_id)
 
@@ -101,7 +103,6 @@ def reject_correction(
     # 정정과 마찬가지로 같은 문항의 같은 요청은 함께 처리
     for same in repository.list_same_corrections(db, question_id, label, APPROVED):
         same.status = ADMIN_REJECTED
-        reverted = revert_answer(db, same.answer_id)
         db.add(
             AuditLog(
                 actor_id=admin_id,
@@ -110,7 +111,7 @@ def reject_correction(
                 target_type="APPEAL",
                 target_id=str(same.id),
                 before_value={"status": APPROVED},
-                after_value={"status": ADMIN_REJECTED, "score_reverted": reverted},
+                after_value={"status": ADMIN_REJECTED},
                 reason=payload.reason,
                 result="SUCCESS",
             )

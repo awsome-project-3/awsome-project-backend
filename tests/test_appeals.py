@@ -1,4 +1,4 @@
-"""이의신청 API 테스트: 학생 신청 → AI 재평가 → 강사 결정 → 점수 정정."""
+"""이의신청 API 테스트: 학생 신청 → AI 재평가 → 강사 결정 → 관리자 정정과 점수 반영."""
 
 import pytest
 from sqlalchemy import func, select, text
@@ -79,19 +79,21 @@ def test_student_appeal_waits_for_instructor(client, login, solved, model):
     assert review["selected_option_id"] == solved["questions"][0]["answer"]["selected_option_id"]
 
 
-def test_approval_corrects_only_the_applicants_score(client, login, solved, start, db):  # noqa: F811
+def test_score_changes_only_after_admin_correction(client, login, solved, start, db):  # noqa: F811
     others = answer(client, start(OTHER_STUDENT).json(), 0, correct=False).json()
     login(STUDENT)
     created = appeal(client, solved).json()
-    # 결정 전까지 기존 점수 유지
-    assert client.get(f"{PRACTICE_URL}/{solved['id']}").json()["correct_count"] == 0
-
     selected = solved["questions"][0]["answer"]["selected_option_id"]
     decided = decide(client, login, created["id"], decision="APPROVE", corrected_option_id=selected)
     assert decided.status_code == 201
     assert decided.json()["status"] == "WAITING_ADMIN_FIX"
     label = next(o["label"] for o in decided.json()["options"] if o["id"] == selected)
     assert decided.json()["decision"]["corrected_label"] == label
+
+    # 강사가 승인해도 관리자가 정정하기 전까지 기존 점수 유지
+    login(STUDENT)
+    assert client.get(f"{PRACTICE_URL}/{solved['id']}").json()["correct_count"] == 0
+    assert correct(client, login, decided.json()).json()["is_answer_correct"]
 
     login(STUDENT)
     corrected = client.get(f"{PRACTICE_URL}/{solved['id']}").json()
@@ -253,10 +255,7 @@ def reject_correction(client, login, appeal_id, reason="기존 정답이 맞습�
     return client.post(f"{URL}/{appeal_id}/correction/rejection", json={"reason": reason})
 
 
-def test_admin_rejection_reverts_the_score(client, login, solved, approved, db):
-    login(STUDENT)
-    assert client.get(f"{PRACTICE_URL}/{solved['id']}").json()["correct_count"] == 1
-
+def test_admin_rejection_keeps_the_score(client, login, solved, approved, db):
     response = reject_correction(client, login, approved["id"])
     assert response.status_code == 201
     body = response.json()
@@ -270,8 +269,8 @@ def test_admin_rejection_reverts_the_score(client, login, solved, approved, db):
     assert (log.actor_id, log.target_id) == (ADMIN, str(approved["id"]))
 
     login(STUDENT)
-    reverted = client.get(f"{PRACTICE_URL}/{solved['id']}").json()
-    assert reverted["correct_count"] == 0 and not reverted["questions"][0]["answer"]["is_correct"]
+    kept = client.get(f"{PRACTICE_URL}/{solved['id']}").json()
+    assert kept["correct_count"] == 0 and not kept["questions"][0]["answer"]["is_correct"]
     assert client.get(f"{URL}/me").json()[0]["correction_rejection"] == body["correction_rejection"]
 
 
@@ -297,19 +296,6 @@ def test_admin_rejection_covers_same_corrections(client, login, solved, approved
     assert client.get(f"{URL}/corrections").json()["waiting_count"] == 0
     login(OTHER_STUDENT)
     assert client.get(f"{PRACTICE_URL}/{others['id']}").json()["correct_count"] == 0
-
-
-def test_admin_rejection_keeps_originally_correct_answer(client, login, solved, approved, start):  # noqa: F811
-    """제출할 때 맞힌 답은 정정을 거절해도 정답 유지."""
-    right = answer(client, start(OTHER_STUDENT).json(), 0, correct=True).json()
-    correct(client, login, approved)
-    login(OTHER_STUDENT)
-    second = appeal(client, right).json()
-    original = right["questions"][0]["answer"]["selected_option_id"]
-    decide(client, login, second["id"], decision="APPROVE", corrected_option_id=original)
-    assert reject_correction(client, login, second["id"]).json()["is_answer_correct"]
-    login(OTHER_STUDENT)
-    assert client.get(f"{PRACTICE_URL}/{right['id']}").json()["correct_count"] == 1
 
 
 def test_correction_needs_every_explanation(client, login, approved):

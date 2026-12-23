@@ -1,4 +1,7 @@
-"""이의신청 그래프: AI 재평가 → 강사 결정 대기(중단) → 결정 저장 → 승인 시 점수 정정."""
+"""이의신청 그래프: AI 재평가 → 강사 결정 대기(중단) → 결정 저장.
+
+점수는 관리자가 문항을 정정할 때 반영. 문항을 이미 고친 뒤 승인하면 여기서 바로 정정.
+"""
 
 import asyncio
 import logging
@@ -51,6 +54,7 @@ class AppealState(TypedDict, total=False):
     decision: str
     reason: str
     corrected_option_id: int | None
+    already_fixed: bool
 
 
 def _reevaluate(state: AppealState, runtime: Runtime[AppealContext]) -> None:
@@ -90,7 +94,7 @@ def _wait_for_instructor(state: AppealState) -> AppealState:
     return interrupt({"appeal_id": state["appeal_id"]})
 
 
-def _save_decision(state: AppealState, runtime: Runtime[AppealContext]) -> None:
+def _save_decision(state: AppealState, runtime: Runtime[AppealContext]) -> AppealState:
     db = runtime.context.db
     option = (
         db.get_one(AiQuestionOption, state["corrected_option_id"])
@@ -107,12 +111,14 @@ def _save_decision(state: AppealState, runtime: Runtime[AppealContext]) -> None:
         )
     )
     appeal = db.get_one(Appeal, state["appeal_id"])
+    # 다른 학생의 신청으로 문항을 이미 고쳤으면 관리자 확인 없이 점수만 정정
+    already_fixed = option is not None and option.is_correct
     if option is None:
         appeal.status = REJECTED
     else:
-        # 다른 학생의 신청으로 문항을 이미 고쳤으면 점수만 정정
-        appeal.status = RESOLVED if option.is_correct else APPROVED
+        appeal.status = RESOLVED if already_fixed else APPROVED
     db.flush()
+    return {"already_fixed": already_fixed}
 
 
 def _correct_score(state: AppealState, runtime: Runtime[AppealContext]) -> None:
@@ -131,7 +137,7 @@ _builder.add_edge("reevaluate", "wait_for_instructor")
 _builder.add_edge("wait_for_instructor", "save_decision")
 _builder.add_conditional_edges(
     "save_decision",
-    lambda state: "correct_score" if state["decision"] == "APPROVE" else END,
+    lambda state: "correct_score" if state["already_fixed"] else END,
     ["correct_score", END],
 )
 _builder.add_edge("correct_score", END)

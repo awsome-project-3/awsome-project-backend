@@ -103,18 +103,6 @@ def correct_answer(db: Session, answer_id: int, correct_option_id: int) -> None:
     db.flush()
 
 
-def revert_answer(db: Session, answer_id: int) -> bool:
-    """이의신청으로 정정한 점수를 제출 당시 채점으로 되돌림. 바꿨으면 True. 커밋은 호출 측 담당."""
-    answer = db.get_one(PracticeAnswer, answer_id, with_for_update=True, populate_existing=True)
-    if not answer.is_correct or repository.was_correct(db, answer):
-        return False
-    practice_set = db.get_one(PracticeSet, answer.set_id, with_for_update=True, populate_existing=True)
-    answer.is_correct = False
-    practice_set.correct_count -= 1
-    db.flush()
-    return True
-
-
 def correct_question(
     db: Session,
     question_id: int,
