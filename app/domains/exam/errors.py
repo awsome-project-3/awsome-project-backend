@@ -9,6 +9,7 @@ from app.core.exceptions import ErrorCode
 class ExamErrorCode(ErrorCode):
     EXAM_NOT_FOUND = (404, "시험을 찾을 수 없습니다.")
     EXAM_NOT_ENROLLED = (403, "수강 등록한 강의의 시험만 응시할 수 있습니다.")
+    EXAM_COURSE_NOT_COMPLETED = (403, "강의를 모두 수강해야 모의시험을 볼 수 있습니다.")
     EXAM_CAMERA_REQUIRED = (409, "카메라를 켜고 자리 확인을 마쳐야 시험을 시작할 수 있습니다.")
     EXAM_CAMERA_CHECK_EXPIRED = (409, "자리 확인 결과가 오래되었습니다. 카메라 확인을 다시 진행해 주세요.")
     EXAM_UNKNOWN_MODEL_VERSION = (409, "등록되지 않은 자리 확인 모델 버전입니다. 시험 화면을 새로고침해 주세요.")

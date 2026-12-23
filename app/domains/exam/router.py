@@ -46,6 +46,7 @@ SessionId = Annotated[str, PathParam(description="응시 세션 ID(UUID)", max_l
     summary="응시할 수 있는 모의시험 목록",
     description=(
         "수강 등록한 강의의 공개 시험과 내 진행 중 세션, 가장 최근 결과를 반환한다. "
+        "강의를 모두 수강하지 않은 시험도 목록에 넣고 course_completed=false로 표시한다. "
         "시간이 지난 진행 중 세션은 이때 TIMED_OUT으로 닫고 채점한다."
     ),
 )
@@ -61,12 +62,13 @@ def list_exams(db: Db, store: Store, user: User) -> ExamListOut:
     description=(
         "카메라·자리 확인 결과를 받아 응시 세션을 만든다. 카메라가 꺼져 있거나(camera_status가 OK가 아님) "
         "자리 확인이 불가(seat_state UNKNOWN)하면 시작을 거부한다. 확인 시각(checked_at)은 30초 이내여야 한다. "
-        "세션과 함께 비전 관제 초기 상태를 기록한다. 공개된 시험이고 수강 등록한 수강생만 시작할 수 있으며, "
+        "세션과 함께 비전 관제 초기 상태를 기록한다. 공개된 시험이고 강의를 모두 수강한 수강생만 시작할 수 있으며, "
         "시험마다 진행 중 세션은 하나다."
     ),
     responses=error_responses(
         ExamErrorCode.EXAM_NOT_FOUND,
         ExamErrorCode.EXAM_NOT_ENROLLED,
+        ExamErrorCode.EXAM_COURSE_NOT_COMPLETED,
         ExamErrorCode.EXAM_CAMERA_REQUIRED,
         ExamErrorCode.EXAM_CAMERA_CHECK_EXPIRED,
         ExamErrorCode.EXAM_UNKNOWN_MODEL_VERSION,

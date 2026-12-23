@@ -1,7 +1,8 @@
 """모의시험 도메인의 공개 서비스. 다른 도메인은 이 모듈의 함수만 호출한다(exam/decisions.md 1.4절).
 
 응시 시작 규칙(exam/decisions.md 1.1절):
-- 공개(PUBLISHED)된 시험만, 그 강의에 수강 등록한 수강생만 시작할 수 있다. 역할 검사는 라우터의 require_student가 한다.
+- 공개(PUBLISHED)된 시험만, 그 강의를 모두 수강(enrollments.status = COMPLETED)한 수강생만 시작할 수 있다.
+  수강 등록만 했으면 EXAM_COURSE_NOT_COMPLETED. 역할 검사는 라우터의 require_student가 한다.
 - 카메라·자리 확인을 통과해야 시작한다. 카메라와 YOLO는 응시자 PC에서 돌고 서버는 그 결과만 받는다.
   camera_status가 OK이고 seat_state가 UNKNOWN이 아니며, 확인 시각이 최근이어야 한다.
 - 학생·시험마다 진행 중 세션은 하나다. 시간이 지난 IN_PROGRESS 세션은 먼저 TIMED_OUT으로 닫고 채점한다.
@@ -175,8 +176,11 @@ def start_exam_session(
     exam = repo.get_exam(db, exam_id)
     if exam is None or exam.status != PUBLISHED:
         raise AppException(ExamErrorCode.EXAM_NOT_FOUND)
-    if not repo.is_enrolled(db, user_id, exam.course_id):
+    enrollment = repo.get_enrollment_status(db, user_id, exam.course_id)
+    if enrollment is None:
         raise AppException(ExamErrorCode.EXAM_NOT_ENROLLED)
+    if enrollment != repo.ENROLLMENT_COMPLETED:
+        raise AppException(ExamErrorCode.EXAM_COURSE_NOT_COMPLETED)
     close_expired_sessions(db, store, user_id)
     if repo.exam_session_in_progress_exists(db, exam_id, user_id):
         raise AppException(ExamErrorCode.EXAM_SESSION_IN_PROGRESS)
@@ -242,6 +246,7 @@ def list_exams(db: Session, store: AnswerStore, user_id: int) -> ExamListOut:
                 title=exam.title,
                 question_count=exam.question_count,
                 time_limit_min=exam.time_limit_min,
+                course_completed=exam.course_completed,
                 in_progress_session_id=in_progress.id if in_progress else None,
                 last_result=last_result,
             )
