@@ -1,4 +1,4 @@
-"""수강·학습 진도 API: 강의 목록, 수강 신청, 내 수강 목록, 섹션 완료 기록, 강의별 진도 조회."""
+"""수강·학습 진도 API: 강의 목록, 수강 신청, 내 수강 목록, 섹션 완료 기록, 강의별 진도·학습 통계 조회."""
 
 from typing import Annotated
 
@@ -15,6 +15,7 @@ from app.domains.learning.errors import LearningErrorCode
 from app.domains.learning.schemas import (
     CourseListOut,
     CourseProgressOut,
+    CourseStatsOut,
     EnrollmentOut,
     MyEnrollmentsOut,
 )
@@ -84,6 +85,26 @@ def get_course_progress(
     course_id: Annotated[int, PathParam(description="강의 ID")], db: Db, user: User
 ) -> CourseProgressOut:
     return service.get_course_progress(db, user.id, course_id)
+
+
+@router.get(
+    "/courses/{course_id}/stats",
+    response_model=CourseStatsOut,
+    summary="강의 학습 통계 조회",
+    description=(
+        "진도 보기 화면용 학습 통계. 학습 중 AI 튜터 질문 수, 연속 학습일(섹션 완료일 기준, 한국 시간), 마지막 학습일. "
+        "수강 등록한 수강생만 조회 가능."
+    ),
+    responses=error_responses(
+        AuthErrorCode.AUTH_STUDENT_REQUIRED,
+        LearningErrorCode.LEARNING_COURSE_NOT_FOUND,
+        LearningErrorCode.LEARNING_NOT_ENROLLED,
+    ),
+)
+def get_course_stats(
+    course_id: Annotated[int, PathParam(description="강의 ID")], db: Db, user: User
+) -> CourseStatsOut:
+    return service.get_course_stats(db, user.id, course_id)
 
 
 @router.post(

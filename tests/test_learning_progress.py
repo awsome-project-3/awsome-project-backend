@@ -39,6 +39,18 @@ def curriculum(db: Session) -> None:
         f"INSERT INTO chapters VALUES ({CHAPTER2}, {COURSE}, 2), ({CHAPTER1}, {COURSE}, 1), ({OTHER_CHAPTER}, {OTHER_COURSE}, 1)",
         f"INSERT INTO sections VALUES (201, {CHAPTER2}, 1), (102, {CHAPTER1}, 2), (101, {CHAPTER1}, 1), (901, {OTHER_CHAPTER}, 1)",
         f"INSERT INTO enrollments (user_id, course_id) VALUES ({STUDENT}, {COURSE}), ({OTHER_STUDENT}, {COURSE})",
+        # 학습 통계가 읽는 모의시험 테이블(필요한 열만)
+        "CREATE TABLE exams (id BIGINT PRIMARY KEY, course_id BIGINT NOT NULL)",
+        (
+            "CREATE TABLE exam_questions (id BIGINT PRIMARY KEY, exam_id BIGINT NOT NULL, chapter_id BIGINT NOT NULL,"
+            " is_scored BOOLEAN NOT NULL)"
+        ),
+        "CREATE TABLE exam_options (id BIGINT PRIMARY KEY, question_id BIGINT NOT NULL, is_correct BOOLEAN NOT NULL)",
+        (
+            "CREATE TABLE exam_sessions (id VARCHAR(36) PRIMARY KEY, exam_id BIGINT NOT NULL, user_id BIGINT NOT NULL,"
+            " status VARCHAR(20) NOT NULL, ended_at TIMESTAMPTZ NULL)"
+        ),
+        "CREATE TABLE exam_answers (session_id VARCHAR(36) NOT NULL, question_id BIGINT NOT NULL, option_id BIGINT NOT NULL)",
     ):
         db.execute(text(ddl))
     db.commit()
@@ -273,3 +285,183 @@ def test_only_students_can_enroll(client, login, db, role) -> None:
         assert res.status_code == 403
         assert res.json()["code"] == "AUTH_STUDENT_REQUIRED"
     assert db.execute(text(f"SELECT count(*) FROM enrollments WHERE course_id={OTHER_COURSE}")).scalar_one() == 0
+
+
+def _complete_days_ago(db: Session, section_id: int, days_ago: int, user_id: int = STUDENT) -> None:
+    """한국 시간 기준 days_ago일 전 정오에 섹션을 완료한 것으로 기록."""
+    db.execute(
+        text(
+            "INSERT INTO section_completions (user_id, section_id, completed_at) VALUES (:u, :s,"
+            " (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') + interval '12 hours'"
+            " - :d * interval '1 day') AT TIME ZONE 'Asia/Seoul')"
+        ),
+        {"u": user_id, "s": section_id, "d": days_ago},
+    )
+    db.commit()
+
+
+def _kst_date(db: Session, days_ago: int) -> str:
+    return db.execute(
+        text("SELECT ((now() AT TIME ZONE 'Asia/Seoul')::date - :d)::text"), {"d": days_ago}
+    ).scalar_one()
+
+
+def test_stats_start_empty(client, login) -> None:
+    login(STUDENT)
+    res = client.get(f"/api/courses/{COURSE}/stats")
+    assert res.status_code == 200
+    assert res.json() == {
+        "course_id": COURSE,
+        "tutor_question_count": 0,
+        "streak_days": 0,
+        "last_studied_on": None,
+        "practice_answered_count": 0,
+        "practice_correct_count": 0,
+        "exam_session_id": None,
+        "exam_ended_at": None,
+        "exam_chapter_scores": [],
+    }
+
+
+def test_streak_counts_consecutive_days_up_to_today(client, login, db) -> None:
+    # 오늘, 어제 학습 후 하루 쉬고 3일 전 학습 → 2일. 다른 강의 학습(901)은 세지 않음
+    for section_id, days_ago in ((101, 0), (102, 1), (201, 3), (901, 2)):
+        _complete_days_ago(db, section_id, days_ago)
+    login(STUDENT)
+    body = client.get(f"/api/courses/{COURSE}/stats").json()
+    assert body["streak_days"] == 2
+    assert body["last_studied_on"] == _kst_date(db, 0)
+
+
+def test_streak_is_kept_until_today_ends(client, login, db) -> None:
+    # 오늘 아직 학습하지 않았어도 어제까지 이어졌으면 유지
+    _complete_days_ago(db, 101, 1)
+    _complete_days_ago(db, 102, 2)
+    login(STUDENT)
+    body = client.get(f"/api/courses/{COURSE}/stats").json()
+    assert body["streak_days"] == 2
+    assert body["last_studied_on"] == _kst_date(db, 1)
+
+
+def test_streak_resets_after_missing_a_day(client, login, db) -> None:
+    _complete_days_ago(db, 101, 2)
+    login(STUDENT)
+    body = client.get(f"/api/courses/{COURSE}/stats").json()
+    assert body["streak_days"] == 0
+    assert body["last_studied_on"] == _kst_date(db, 2)
+
+
+def test_tutor_question_count_counts_own_learning_questions(client, login, db) -> None:
+    threads = (
+        ("t-learn", STUDENT, COURSE, "LEARNING"),
+        ("t-exam", STUDENT, COURSE, "EXAM"),
+        ("t-other-course", STUDENT, OTHER_COURSE, "LEARNING"),
+        ("t-other-user", OTHER_STUDENT, COURSE, "LEARNING"),
+    )
+    for thread_id, user_id, course_id, mode in threads:
+        db.execute(
+            text("INSERT INTO tutor_threads (id, user_id, course_id, mode) VALUES (:id, :u, :c, :m)"),
+            {"id": thread_id.ljust(36, "0"), "u": user_id, "c": course_id, "m": mode},
+        )
+    messages = (("t-learn", "USER"), ("t-learn", "ASSISTANT"), ("t-learn", "USER"))
+    messages += (("t-exam", "USER"), ("t-other-course", "USER"), ("t-other-user", "USER"))
+    for thread_id, role in messages:
+        db.execute(
+            text(
+                "INSERT INTO tutor_messages (thread_id, role, content, harness_result, request_id)"
+                " VALUES (:t, :r, 'q', 'PASSED', 'req')"
+            ),
+            {"t": thread_id.ljust(36, "0"), "r": role},
+        )
+    db.commit()
+    login(STUDENT)
+    assert client.get(f"/api/courses/{COURSE}/stats").json()["tutor_question_count"] == 2
+
+
+def test_stats_require_enrollment(client, login) -> None:
+    login(STUDENT)
+    assert_error(client.get("/api/courses/999/stats"), LearningErrorCode.LEARNING_COURSE_NOT_FOUND)
+    assert_error(client.get(f"/api/courses/{OTHER_COURSE}/stats"), LearningErrorCode.LEARNING_NOT_ENROLLED)
+
+
+def test_practice_counts_all_answers_in_completed_chapters(client, login, db) -> None:
+    # 단원 1만 완료. 단원 1의 두 풀이(재응시 포함) 답안 3개 중 2개 정답, 미완료 단원 2의 답안은 제외
+    db.execute(
+        text(
+            f"INSERT INTO chapter_progress (user_id, chapter_id, status, completed_at) VALUES"
+            f" ({STUDENT}, {CHAPTER1}, 'COMPLETED', now()), ({STUDENT}, {CHAPTER2}, 'IN_PROGRESS', NULL)"
+        )
+    )
+    db.execute(
+        text(
+            "INSERT INTO ai_questions (id, chapter_id, stem, generated_model) OVERRIDING SYSTEM VALUE"
+            f" VALUES (1, {CHAPTER1}, 'q', 'm'), (2, {CHAPTER2}, 'q', 'm')"
+        )
+    )
+    db.execute(
+        text(
+            "INSERT INTO ai_question_options (id, question_id, label, body, is_correct) OVERRIDING SYSTEM VALUE"
+            " VALUES (1, 1, 1, 'o', true), (2, 2, 1, 'o', true)"
+        )
+    )
+    sets = (
+        (1, STUDENT, CHAPTER1),
+        (2, STUDENT, CHAPTER1),
+        (3, STUDENT, CHAPTER2),
+        (4, OTHER_STUDENT, CHAPTER1),
+    )
+    for set_id, user_id, chapter_id in sets:
+        db.execute(
+            text(
+                "INSERT INTO practice_sets (id, user_id, chapter_id, total) OVERRIDING SYSTEM VALUE"
+                " VALUES (:id, :u, :c, 3)"
+            ),
+            {"id": set_id, "u": user_id, "c": chapter_id},
+        )
+    answers = ((1, 1, True), (1, 1, False), (2, 1, True), (3, 2, True), (4, 1, True))
+    for set_id, question_id, is_correct in answers:
+        db.execute(
+            text(
+                "INSERT INTO practice_answers (set_id, question_id, selected_option_id, question_revision_no,"
+                " is_correct) VALUES (:s, :q, :q, 1, :ok)"
+            ),
+            {"s": set_id, "q": question_id, "ok": is_correct},
+        )
+    db.commit()
+    login(STUDENT)
+    body = client.get(f"/api/courses/{COURSE}/stats").json()
+    assert (body["practice_answered_count"], body["practice_correct_count"]) == (3, 2)
+
+
+def test_exam_chapter_scores_use_latest_closed_session(client, login, db) -> None:
+    # 시험 문항: 단원 1에 문항 1·2·5(5는 비채점), 단원 2에 문항 3(복수 정답 31·32)·4
+    for ddl in (
+        f"INSERT INTO exams VALUES (100, {COURSE}), (200, {OTHER_COURSE})",
+        (
+            f"INSERT INTO exam_questions VALUES (1, 100, {CHAPTER1}, true), (2, 100, {CHAPTER1}, true),"
+            f" (3, 100, {CHAPTER2}, true), (4, 100, {CHAPTER2}, true), (5, 100, {CHAPTER1}, false)"
+        ),
+        (
+            "INSERT INTO exam_options VALUES (11, 1, true), (12, 1, false), (21, 2, true), (22, 2, false),"
+            " (31, 3, true), (32, 3, true), (33, 3, false), (41, 4, true), (51, 5, true)"
+        ),
+        # 예전 세션(전부 정답), 최근 세션, 응시 중 세션, 다른 학생 세션
+        (
+            f"INSERT INTO exam_sessions VALUES ('old', 100, {STUDENT}, 'SUBMITTED', now() - interval '2 days'),"
+            f" ('new', 100, {STUDENT}, 'TIMED_OUT', now() - interval '1 day'),"
+            f" ('open', 100, {STUDENT}, 'IN_PROGRESS', NULL), ('other', 100, {OTHER_STUDENT}, 'SUBMITTED', now())"
+        ),
+        "INSERT INTO exam_answers VALUES ('old', 1, 11), ('old', 2, 21), ('old', 3, 31), ('old', 3, 32), ('old', 4, 41)",
+        # 최근: 1 정답, 2 오답, 3 정답 일부만 선택(오답), 4 미응답, 5 비채점 정답
+        "INSERT INTO exam_answers VALUES ('new', 1, 11), ('new', 2, 22), ('new', 3, 31), ('new', 5, 51)",
+    ):
+        db.execute(text(ddl))
+    db.commit()
+    login(STUDENT)
+    body = client.get(f"/api/courses/{COURSE}/stats").json()
+    assert body["exam_session_id"] == "new"
+    assert body["exam_ended_at"] is not None
+    assert body["exam_chapter_scores"] == [
+        {"chapter_id": CHAPTER1, "chapter_no": 1, "total": 2, "correct": 1},
+        {"chapter_id": CHAPTER2, "chapter_no": 2, "total": 2, "correct": 0},
+    ]
