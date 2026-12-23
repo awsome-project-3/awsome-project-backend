@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -56,6 +56,12 @@ class AuditItem(BaseModel):
     target: str = Field(description="규칙 코드 또는 신고·이의신청·문제 번호")
     actor_name: str | None
     occurred_at: datetime
+
+
+class AuditLogItem(AuditItem):
+    reason: str | None
+    before_value: Any | None = Field(description="변경 전 값. 규칙 변경과 문제 정정에만 있음")
+    after_value: Any | None
 
 
 class DashboardResponse(BaseModel):

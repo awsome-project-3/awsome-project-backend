@@ -16,6 +16,7 @@ from app.domains.harness.models import (
     CostDaily,
     GuardrailDecision,
     HarnessEvent,
+    HarnessRuleChange,
 )
 from app.domains.tutor.models import TutorMessage, TutorThread
 
@@ -185,3 +186,47 @@ def test_dashboard_is_admin_only(client, login, role):
     login(STUDENT, role)
     response = client.get(URL)
     assert (response.status_code, response.json()["code"]) == (403, "AUTH_ADMIN_REQUIRED")
+
+def test_audit_logs(client, login, db, activity, rules, config_version):
+    db.add(
+        HarnessRuleChange(
+            rule_id=rules["DAILY-LIMIT"].id,
+            config_version_id=config_version.id,
+            before_value={"enabled": True},
+            after_value={"enabled": False},
+            changed_by=ADMIN,
+            reason="점검",
+        )
+    )
+    db.add(
+        AuditLog(
+            actor_id=ADMIN,
+            request_id="r",
+            action_type="APPEAL_CORRECTION_REJECT",
+            target_type="APPEAL",
+            target_id="old",
+            result="SUCCESS",
+            created_at=datetime.now(KST) - timedelta(days=40),
+        )
+    )
+    db.commit()
+    login(ADMIN, "ADMIN")
+    logs = client.get("/api/admin/audit-logs").json()
+
+    decision = next(log for log in logs if log["action"] == "FALSE_POSITIVE_CONFIRMED")
+    assert (decision["reason"], decision["actor_name"], decision["after_value"]) == ("오탐", "운영", None)
+    changed = next(log for log in logs if log["action"] == "RULE_UPDATED")
+    assert (changed["target"], changed["before_value"], changed["after_value"]) == (
+        "DAILY-LIMIT",
+        {"enabled": True},
+        {"enabled": False},
+    )
+    assert [log["occurred_at"] for log in logs] == sorted((log["occurred_at"] for log in logs), reverse=True)
+    assert "old" not in {log["target"] for log in logs}
+    assert "old" in {log["target"] for log in client.get("/api/admin/audit-logs?days=60").json()}
+
+
+@pytest.mark.parametrize("role", ["STUDENT", "INSTRUCTOR"])
+def test_audit_logs_are_admin_only(client, login, role):
+    login(STUDENT, role)
+    assert client.get("/api/admin/audit-logs").status_code == 403

@@ -11,6 +11,7 @@ from app.domains.admin import repository
 from app.domains.admin.schemas import (
     AiUsage,
     AuditItem,
+    AuditLogItem,
     CostSummary,
     DashboardResponse,
     HarnessSummary,
@@ -22,6 +23,7 @@ from app.domains.harness.repository import get_recent_counts, get_rules
 
 KST = timezone(timedelta(hours=9))
 AUDIT_LIMIT = 5
+AUDIT_LOG_LIMIT = 500
 
 
 def summarize_cost(costs: Sequence[CostDaily], daily_budget: Decimal, today: date) -> CostSummary:
@@ -79,3 +81,10 @@ def get_dashboard(db: Session) -> DashboardResponse:
             for row in repository.list_recent_audits(db, AUDIT_LIMIT)
         ],
     )
+
+def list_audit_logs(db: Session, days: int) -> list[AuditLogItem]:
+    since = datetime.now(KST) - timedelta(days=days)
+    return [
+        AuditLogItem.model_validate(row, from_attributes=True)
+        for row in repository.list_recent_audits(db, AUDIT_LOG_LIMIT, since)
+    ]

@@ -15,6 +15,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.origin import HEALTH_PATH
 
+# 화면 파일까지 중계해 요청이 많으므로 API 지표에서 제외
+GRAFANA_PATH = "/api/admin/grafana"
+
 HTTP_REQUESTS = Counter("http_requests", "API 요청 수", ["method", "route", "status"])
 HTTP_SECONDS = Histogram(
     "http_request_duration_seconds",
@@ -67,7 +70,8 @@ class MetricsMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] == HEALTH_PATH:
+        path = scope.get("path", "")
+        if scope["type"] != "http" or path == HEALTH_PATH or path.startswith(GRAFANA_PATH):
             await self.app(scope, receive, send)
             return
 
