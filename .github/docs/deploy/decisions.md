@@ -37,7 +37,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | CI `verify` | `develop`·`main` 대상 PR | 전체 테스트(RAG는 전용 DB), 빈 DB에 마이그레이션 적용 | 없음 |
 | CI `image` | `develop`·`main` 대상 PR | 이미지 2종 빌드, API `/health` 응답과 Lambda 핸들러 로드 확인 | 없음 |
-| Deploy `image` | `develop` push, 수동 실행 | 이미지 2종 빌드 후 ECR 업로드 | 배포 역할 |
+| Deploy `image` | `develop` push, 수동 실행 | 이미지 2종 빌드 후 ECR 업로드, RAG Lambda 코드 갱신 | 배포 역할 |
 
 ### GitHub 설정
 
@@ -55,6 +55,7 @@ flowchart LR
 | 빌드를 마친 뒤 AWS 권한 획득 | 외부 패키지 설치 과정에 권한이 노출되지 않음 |
 | `requirements.txt`는 유지, 버전은 `constraints.txt`에서 고정 | 로컬 설치 방법을 바꾸지 않고 운영 버전만 고정 |
 | Lambda 이미지는 `--provenance=false`로 빌드 | 부가 정보가 붙은 이미지는 Lambda에서 사용 불가 |
+| Lambda의 DB 주소는 Secrets Manager에서 읽음 | 환경 변수에 비밀번호를 평문으로 두지 않음. `DATABASE_SECRET_ID`에 보관함 이름만 전달 |
 | `/health`는 DB를 확인하지 않음 | DB 장애 때 파드가 반복 재시작되는 상황 방지 |
 
 ### CloudFront 비밀 헤더
@@ -111,4 +112,4 @@ ECR이 업로드된 이미지의 OS 패키지를 공개 취약점 목록(CVE)과
 - [ ] 기본 이미지 취약점 조치 ([조치 순서](#조치-순서))
 - [ ] `develop` 룰셋에 `verify`, `image` 통과 필수 추가
 - [ ] ECR 업로드 후 인프라 저장소 이미지 태그 갱신 자동화 (방식 협의 필요)
-- [ ] Lambda 생성 후 `update-function-code` 단계 추가
+- [x] Lambda 생성 후 `update-function-code` 단계 추가
