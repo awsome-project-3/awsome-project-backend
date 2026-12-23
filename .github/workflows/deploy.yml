@@ -62,3 +62,15 @@ jobs:
           aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
           docker tag "$REPOSITORY:$GITHUB_SHA" "$REGISTRY/$REPOSITORY:$GITHUB_SHA"
           docker push --quiet "$REGISTRY/$REPOSITORY:$GITHUB_SHA"
+
+      # 이미지를 새로 올려도 Lambda는 이전 코드로 실행되므로 새 이미지로 교체
+      - name: Update RAG Lambda
+        if: matrix.repository == 'awsome-prod-rag-lambda'
+        env:
+          FUNCTION: awsome-prod-rag-ingest
+          REGISTRY: ${{ steps.aws.outputs.aws-account-id }}.dkr.ecr.ap-northeast-2.amazonaws.com
+        run: |
+          aws lambda update-function-code --function-name "$FUNCTION" \
+            --image-uri "$REGISTRY/$REPOSITORY:$GITHUB_SHA" --query LastUpdateStatus --output text
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION"
+          aws lambda get-function-configuration --function-name "$FUNCTION" --query LastUpdateStatus --output text

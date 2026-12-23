@@ -1,7 +1,7 @@
 """raw/ prefix의 S3 ObjectCreated 이벤트를 처리하는 AWS Lambda 진입점.
 
 배포 설정(한지연 담당과 협의): handler = app.domains.rag.lambda_handler.handler
-환경 변수: DATABASE_URL, RAG_STORAGE_BACKEND=s3, RAG_S3_BUCKET, RAG_EMBEDDING_BACKEND=bedrock,
+환경 변수: DATABASE_SECRET_ID(또는 DATABASE_URL), RAG_STORAGE_BACKEND=s3, RAG_S3_BUCKET, RAG_EMBEDDING_BACKEND=bedrock,
 RAG_EMBEDDING_MODEL, RAG_EMBEDDING_DIM, RAG_BEDROCK_REGION.
 처리 실패(추출·청킹·임베딩 오류)는 DB에 FAILED로 남기고 정상 반환한다(무한 재시도 방지).
 DB 연결 실패 같은 예기치 못한 오류만 다시 던져 Lambda 비동기 재시도에 맡긴다.
@@ -9,8 +9,11 @@ DB 연결 실패 같은 예기치 못한 오류만 다시 던져 Lambda 비동�
 """
 
 import logging
+import os
 from typing import Any
 from urllib.parse import unquote_plus
+
+import boto3
 
 from app.core.rag_config import get_settings
 from app.db.session import get_session_factory
@@ -24,9 +27,18 @@ logging.getLogger().setLevel(logging.INFO)
 _service: IngestionService | None = None
 
 
+def _load_database_url() -> None:
+    """DB 접속 주소를 Secrets Manager에서 읽는다. 비밀번호가 Lambda 환경 변수에 평문으로 남지 않게 한다."""
+    secret_id = os.environ.get("DATABASE_SECRET_ID")
+    if secret_id and not os.environ.get("DATABASE_URL"):
+        response = boto3.client("secretsmanager").get_secret_value(SecretId=secret_id)
+        os.environ["DATABASE_URL"] = response["SecretString"].strip()
+
+
 def _get_service() -> IngestionService:
     global _service
     if _service is None:
+        _load_database_url()
         settings = get_settings()
         _service = IngestionService(get_session_factory(), build_storage(settings), build_embedder(settings), settings)
     return _service
