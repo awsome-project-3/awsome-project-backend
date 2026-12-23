@@ -52,12 +52,19 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 
 ### 1.0.2 문항 원본
 
-- 원본은 `content/aws-saa/exam/exam-1.json`이다. 학습 본문처럼 git으로 관리한다.
+- 원본은 비공개 S3 버킷의 `exam/aws-saa/exam-1.json`이다(개발: `awsome-exam-dev-<계정 ID>`). 정답과 해설이 들어 있어 git에 두지 않는다.
+  - 버킷은 퍼블릭 액세스 차단, 기본 암호화(SSE-S3), 버전 관리를 켠다. 버전 관리로 수정 이력이 남고 이전 파일로 되돌릴 수 있다.
+  - 처음에는 `content/aws-saa/exam/`에 커밋했다가 옮겼다. git 히스토리에는 남아 있다.
 - RAG에 적재하지 않는다. 적재하면 튜터 검색이 정답과 해설을 근거로 꺼낼 수 있다. `build-content`는 `chapter-*/*.md`만 읽으므로 이 폴더는 적재 대상이 아니다.
 - 구성: AWS 공식 샘플 문항 10개(`origin = AWS_SAMPLE`, 지문·선택지·해설 원문 그대로) + 공식 문서 기반 생성 문항 55개(`origin = GENERATED`).
 - 문항마다 `chapter`(도메인 번호 = 단원 번호), `task`(섹션), `type`(`SINGLE`/`MULTI`), `scored`(채점 여부), `sources`(근거 문서 URL, RAG manifest key)를 둔다. `chapter`는 `exam_questions.chapter_id`로 적재한다.
 - 채점 여부는 `exam_questions.is_scored BOOLEAN NOT NULL`에 둔다(ERD 변경, 1.5절). 기본값은 없으므로 문항을 넣을 때 값을 직접 지정한다. 이 값은 응시 중 API 응답에 넣지 않고 결과 조회에서만 보여 준다.
-- 적재: `python -m app.domains.exam.seed exam --publish`(검수 전이면 `--publish` 없이 DRAFT로). 같은 강의에 같은 제목의 시험이 있으면 건너뛴다.
+- 적재: `python -m app.domains.exam.seed exam --file s3://<버킷>/exam/aws-saa/exam-1.json --publish`(검수 전이면 `--publish` 없이 DRAFT로). 같은 강의에 같은 제목의 시험이 있으면 건너뛴다. `--file`은 로컬 경로도 받는다.
+- 적재 방식: RAG처럼 S3 업로드 → Lambda 자동 적재는 쓰지 않는다. 가공(추출·임베딩) 없이 INSERT만 하고 수정이 드물며, 정답 수정은 검수를 거쳐야 해서 업로드 즉시 반영되면 위험하다. 운영자가 직접 자주 고쳐야 하면 관리자 문항 수정 API를 만든다.
+- 수정: S3의 JSON을 고친 뒤 같은 명령에 `--update`를 붙인다.
+  - 문항 지문, 단원, 선택지 본문, 해설을 기존 행에 UPDATE한다. 문항은 `question_no`, 선택지는 `label`로 찾는다. ID가 그대로라 지난 응시 기록(`exam_answers` FK)이 유지된다.
+  - 정답, 채점 여부, 문항 번호 구성, 선택지 구성이 바뀌면 지난 점수(`exam_sessions.score`)와 결과 화면의 문항별 정오가 어긋난다. 이런 수정이 하나라도 있으면 아무것도 고치지 않고 멈춘다. 제목을 바꿔 새 시험으로 넣고 이전 시험은 내린다.
+  - `--update --publish`면 상태도 `PUBLISHED`로 바꾼다.
 - 문항 순서는 도메인이 섞이도록 고정 시드로 섞어 `question_no`를 매겼다.
 - 생성 문항은 사람이 정답과 근거 URL을 검수한 뒤 `exams.status`를 `DRAFT`에서 바꾼다.
 
@@ -74,7 +81,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 ### 1.0.4 해설
 
 - 해설은 선택지 단위로 `exam_options.explanation`에 둔다(ERD 변경, 1.5절). 이의제기가 들어오면 해당 선택지 해설만 고칠 수 있다. `exam_questions.explanation`은 없앴다.
-- 시험 데이터(`content/aws-saa/exam/*.json`)의 해설은 문항 단위다. seed는 문항 해설을 정답 선택지에만 넣고 오답 선택지는 `NULL`로 둔다. 선택지에 `explanation`이 있으면 그 값을 쓴다.
+- 시험 데이터(S3 원본 JSON)의 해설은 문항 단위다. seed는 문항 해설을 정답 선택지에만 넣고 오답 선택지는 `NULL`로 둔다. 선택지에 `explanation`이 있으면 그 값을 쓴다.
 - 결과 조회는 선택지마다 `explanation`을 내려 준다. 응시 중 API에는 넣지 않는다.
 
 ### 1.1 응시 세션
