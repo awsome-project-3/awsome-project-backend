@@ -7,6 +7,9 @@ from sqlalchemy.orm import Session
 from app.domains.harness import guardrails, llm, repository
 from app.domains.harness.models import HarnessEvent, HarnessRule
 
+EXAM_SCOPE = "EXAM-SCOPE"
+
+
 @dataclass(frozen=True)
 class HarnessContext:
     user_id: int
@@ -28,6 +31,16 @@ class GuardedResult:
     content: str
     event_id: int | None = None
     rule_code: str | None = None
+
+
+def is_exam_help_only(db: Session, context: HarnessContext) -> bool:
+    """시험 응시 방법만 답변해야 하는 질문인지 여부."""
+    # 이 규칙의 오탐은 응시 방법 질문이 막힌 경우이므로 다시 만들 때도 같은 방식으로 답변
+    if context.exempt_rule_code == EXAM_SCOPE:
+        return True
+    # 기본 규칙을 다시 등록하지 않은 DB에는 없을 수 있음
+    rule = repository.get_rules(db).get(EXAM_SCOPE)
+    return context.exam_session_id is not None and rule is not None and rule.enabled
 
 
 def check_question(

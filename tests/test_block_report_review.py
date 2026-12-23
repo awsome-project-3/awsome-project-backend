@@ -249,6 +249,21 @@ def test_model_failure_keeps_report_waiting(client, login, report, decide, model
     assert student_result(client, login, report_id)["decision"]["answer"]
 
 
+def test_exam_help_is_answered_again_without_search(
+    client, login, report, decide, search, model, db
+):
+    set_exam(db, "IN_PROGRESS")
+    model.replies["tutor"] = "시험 시간은 130분입니다."
+    model.replies["judge"] = "EXAM-SCOPE"
+    report_id = report("시험 시간이 몇 분인가요?")
+    model.replies["judge"] = "NONE"
+    assert decide(report_id, CONFIRM).status_code == 201
+    set_exam(db, "SUBMITTED")
+    decision = student_result(client, login, report_id)["decision"]
+    assert decision["answer"] == "시험 시간은 130분입니다."
+    assert search == []
+
+
 @pytest.mark.parametrize("payload", [{"decision": "MAYBE", "reason": "x"}, {**KEEP, "reason": " "}])
 def test_invalid_decision_is_rejected(report, decide, payload):
     response = decide(report(), payload)

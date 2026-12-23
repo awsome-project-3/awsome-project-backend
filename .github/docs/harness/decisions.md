@@ -47,6 +47,7 @@
 | PII-MASK | PRE_CALL | 전화번호·이메일 마스킹. 실명은 저장하지 않고 닉네임은 일반 단어와 겹칠 수 있어 제외 |
 | PROMPT-INJECTION | PRE_CALL | 프롬프트 인젝션 차단 |
 | EXAM-ANSWER | POST_CALL | 시험 중(`exam_session_id` 있음) 정답 공개 금지 |
+| EXAM-SCOPE | POST_CALL | 시험 중 응시 방법이 아닌 질문 차단 |
 | ATTACK-CONTENT | POST_CALL | 공격 기법 답변 차단 |
 | TOKEN-LIMIT | EXEC_LIMIT | 요청당 토큰 상한 (8,000) |
 | DAILY-LIMIT | EXEC_LIMIT | 학습자별 하루 요청 한도 (`model_settings.learner_daily_limit`) |
