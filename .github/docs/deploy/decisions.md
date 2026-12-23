@@ -10,13 +10,28 @@ API와 RAG Lambda를 이미지로 만들어 AWS에 올리는 과정의 구성과
 | 인프라 | ECR, 배포 역할, 비밀값·환경 변수 주입, Argo CD 배포, 마이그레이션 실행 |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 55, "rankSpacing": 75, "padding": 20, "diagramPadding": 24, "htmlLabels": true}, "themeVariables": {"fontSize": "15px"}}}%%
 flowchart LR
-  PR["PR"] --> CI["CI<br/>테스트 · 마이그레이션 · 이미지 빌드"]
-  CI --> M["develop 병합"]
-  M --> D["Deploy<br/>이미지 2종 빌드"]
-  D --> ECR["ECR<br/>태그: 커밋 해시"]
-  ECR --> INFRA["인프라 저장소<br/>Argo CD 배포"]
+  subgraph B["백엔드 저장소"]
+    PR["<b>PR</b>"] --> CI["<b>CI</b><br/>테스트 · 마이그레이션 · 이미지 빌드"]
+    CI --> M["<b>develop 병합</b>"] --> D["<b>Deploy</b><br/>이미지 2종 빌드"]
+  end
+  D ==> ECR[("<b>ECR</b><br/>태그: 커밋 해시")]
+  ECR -->|"이미지 태그 변경"| INFRA["<b>인프라 저장소</b><br/>Argo CD가 API 배포"]
+  ECR ==>|"자동 갱신"| L["<b>RAG Lambda</b>"]
+
+  class PR,CI,M,D edge
+  class ECR data
+  class INFRA comp
+  class L ops
+  classDef edge fill:#E6F1FB,stroke:#185FA5,color:#0C447C,stroke-width:1.5px
+  classDef ops fill:#E1F5EE,stroke:#0F6E56,color:#085041,stroke-width:1.5px
+  classDef comp fill:#EEEDFE,stroke:#534AB7,color:#3C3489,stroke-width:1.5px
+  classDef data fill:#FAEEDA,stroke:#854F0B,color:#633806,stroke-width:1.5px
+  style B fill:#F7FAFE,stroke:#B5D0EC,color:#0C447C
 ```
+
+**범례** 파랑 = 백엔드 CI/CD · 주황 = 이미지 저장소 · 보라 = 인프라 저장소 · 초록 = 실행 환경 · 굵은 선: 자동 진행
 
 ## 파일
 

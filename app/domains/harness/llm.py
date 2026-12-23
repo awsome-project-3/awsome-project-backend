@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import litellm
 
+from app.core.metrics import LLM_FAILURES, LLM_SECONDS
 from app.db.session import get_session_factory
 from app.domains.harness.models import ModelSetting
 from app.domains.harness.repository import add_llm_usage
@@ -62,6 +63,7 @@ async def complete(
                 timeout=TIMEOUT_SECONDS,
             )
         except Exception as error:
+            LLM_FAILURES.labels(setting.feature).inc()
             # 오류 메시지에 질문 본문이 들어갈 수 있어 종류만 기록
             logger.warning(
                 "llm_call_failed request_id=%s feature=%s model=%s error=%s",
@@ -72,6 +74,7 @@ async def complete(
             )
             continue
 
+        LLM_SECONDS.labels(setting.feature).observe(time.perf_counter() - started)
         cost = response._hidden_params.get("response_cost")
         logger.info(
             "llm_call request_id=%s feature=%s model=%s"

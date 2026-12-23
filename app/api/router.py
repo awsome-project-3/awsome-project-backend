@@ -9,6 +9,7 @@ from app.domains.content.router import router as content_router
 from app.domains.exam.router import router as exam_router
 from app.domains.harness.router import router as harness_router
 from app.domains.learning.router import router as learning_router
+from app.domains.monitoring.router import router as monitoring_router
 from app.domains.practice.router import router as practice_router
 from app.domains.rag.router import admin_router as rag_admin_router
 from app.domains.tutor.router import router as tutor_router
@@ -28,6 +29,7 @@ protected_router.include_router(content_router)
 protected_router.include_router(exam_router)
 protected_router.include_router(harness_router)
 protected_router.include_router(learning_router)
+protected_router.include_router(monitoring_router)
 protected_router.include_router(practice_router)
 protected_router.include_router(tutor_router)
 protected_router.include_router(rag_admin_router)

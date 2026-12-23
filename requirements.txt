@@ -26,6 +26,8 @@ httpx
 mcp>=2
 awslabs.aws-documentation-mcp-server
 
+prometheus-client
+
 PyJWT
 pwdlib[argon2]
 redis
