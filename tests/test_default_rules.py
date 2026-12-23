@@ -13,6 +13,7 @@ def test_registers_every_rule_the_gateway_uses(db):
         "PII-MASK",
         "PROMPT-INJECTION",
         "EXAM-ANSWER",
+        "EXAM-SCOPE",
         "ATTACK-CONTENT",
         "TOKEN-LIMIT",
         "DAILY-LIMIT",

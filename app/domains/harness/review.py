@@ -1,4 +1,4 @@
-"""차단 신고 검토 그래프: 강사 결정 대기(중단) → 결정 저장 → 답변 재생성.
+"""차단 신고 검토 그래프: 관리자 결정 대기(중단) → 결정 저장 → 답변 재생성.
 
 체크포인트 테이블 생성: python -m app.domains.harness.review
 """
@@ -25,7 +25,7 @@ from app.domains.harness.models import (
 )
 from app.domains.tutor.answers import regenerate_answer
 
-WAITING = "WAITING_INSTRUCTOR"
+WAITING = "WAITING_ADMIN"
 DECIDED = "DECIDED"
 FALSE_POSITIVE = "CONFIRM_FALSE_POSITIVE"
 
@@ -42,7 +42,7 @@ class ReviewState(TypedDict, total=False):
     reason: str
 
 
-def _wait_for_instructor(state: ReviewState) -> ReviewState:
+def _wait_for_admin(state: ReviewState) -> ReviewState:
     return interrupt({"report_id": state["report_id"]})
 
 
@@ -77,11 +77,11 @@ def _regenerate(state: ReviewState, runtime: Runtime[ReviewContext]) -> None:
 
 
 _builder = StateGraph(ReviewState, context_schema=ReviewContext)
-_builder.add_node("wait_for_instructor", _wait_for_instructor)
+_builder.add_node("wait_for_admin", _wait_for_admin)
 _builder.add_node("save_decision", _save_decision)
 _builder.add_node("regenerate", _regenerate)
-_builder.add_edge(START, "wait_for_instructor")
-_builder.add_edge("wait_for_instructor", "save_decision")
+_builder.add_edge(START, "wait_for_admin")
+_builder.add_edge("wait_for_admin", "save_decision")
 _builder.add_conditional_edges(
     "save_decision",
     lambda state: "regenerate" if state["decision"] == FALSE_POSITIVE else END,
@@ -102,7 +102,7 @@ def _run(db: Session, thread_id: str, graph_input: ReviewState | Command) -> Non
 
 
 def start_review(db: Session, report: BlockReport) -> None:
-    """강사 결정을 기다리는 지점까지 실행하고 중단. 커밋은 호출 측 담당."""
+    """관리자 결정을 기다리는 지점까지 실행하고 중단. 커밋은 호출 측 담당."""
     report.hitl_thread_id = str(uuid.uuid4())
     report.status = WAITING
     db.flush()

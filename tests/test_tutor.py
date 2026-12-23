@@ -314,6 +314,37 @@ def test_exam_started_after_conversation_is_applied(ask, model, db):
     assert ask("3번 정답은?").json()["rule_code"] == "EXAM-ANSWER"
 
 
+def test_only_exam_help_is_answered_during_exam(ask, model, search, db):
+    ask("S3가 뭐예요?")
+    start_exam(db, "1 hour")
+    search.requests.clear()
+    model.calls.clear()
+    model.replies["tutor"] = "시험 시간은 130분입니다."
+    body = ask("시험 시간이 몇 분인가요?").json()
+    assert (body["harness_result"], body["content"]) == ("PASSED", "시험 시간은 130분입니다.")
+    assert search.requests == [] and search.queries == []
+    # 이전 대화의 AWS 설명은 전달하지 않음
+    assert [m["role"] for m in model.calls[0]["messages"]] == ["system", "user"]
+    assert "EXAM-SCOPE" in model.calls[1]["messages"][0]["content"]
+
+    model.replies["judge"] = "EXAM-SCOPE"
+    body = ask("S3가 뭐예요?").json()
+    assert (body["harness_result"], body["rule_code"]) == ("BLOCKED", "EXAM-SCOPE")
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_exam_question_is_searched_without_scope_rule(
+    ask, model, search, rules, db, registered
+):
+    if registered:
+        rules["EXAM-SCOPE"].enabled = False
+    else:
+        db.delete(rules["EXAM-SCOPE"])
+    start_exam(db, "1 hour")
+    assert ask().json()["harness_result"] == "PASSED"
+    assert search.requests
+
+
 def test_expired_exam_is_ignored(ask, model, db):
     start_exam(db, "-1 minute")
     ask()

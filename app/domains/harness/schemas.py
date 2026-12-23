@@ -38,40 +38,22 @@ class BlockReportDecision(BaseModel):
 class BlockReportResponse(BaseModel):
     id: int
     event_id: int
-    reason: str
-    status: str
+    reason: str = Field(description="학생의 신고 사유")
+    status: str = Field(description="WAITING_ADMIN 또는 DECIDED")
     created_at: datetime
-    decision: BlockReportDecision | None = Field(description="강사 결정. 결정 전에는 null")
+    decision: BlockReportDecision | None = Field(description="관리자 결정. 결정 전에는 null")
 
 
-class BlockReportSummary(BaseModel):
+class HarnessEventItem(BaseModel):
     id: int
-    status: str = Field(description="WAITING_INSTRUCTOR 또는 DECIDED")
-    created_at: datetime
-    course_id: int
-    course_title: str
+    occurred_at: datetime = Field(description="차단 시각")
     context: str = Field(description="질문 당시 상황. LEARNING 또는 EXAM")
     rule_code: str
-    question: str = Field(description="차단된 질문. 전화번호와 이메일은 가려져 있음")
-    reason: str = Field(description="학생의 신고 사유")
-
-
-class BlockReportList(BaseModel):
-    waiting_count: int = Field(description="결정 대기 건수")
-    items: list[BlockReportSummary]
-
-
-class BlockReportReview(BlockReportSummary):
     rule_description: str
-    occurred_at: datetime = Field(description="차단 시각")
-    decision: BlockReportDecision | None = Field(description="결정 전에는 null")
-
-
-class BlockReportDecisionRecord(BlockReportSummary):
-    decision: str = Field(description="KEEP_BLOCK 또는 CONFIRM_FALSE_POSITIVE")
-    decision_reason: str
-    decided_by: int = Field(description="결정한 강사의 사용자 ID")
-    decided_at: datetime
+    student_nickname: str
+    course_title: str
+    question: str = Field(description="차단된 질문. 전화번호와 이메일은 가려져 있음")
+    report: BlockReportResponse | None = Field(description="신고하지 않았으면 null")
 
 
 class BlockReportDecisionCreate(BaseModel):
@@ -158,7 +140,7 @@ class HarnessRuleResponse(BaseModel):
 
 class HarnessRuleListItem(HarnessRuleResponse):
     blocked_count_30d: int = Field(description="최근 30일 차단 건수")
-    false_positive_count_30d: int = Field(description="그중 강사가 오탐으로 확정한 건수")
+    false_positive_count_30d: int = Field(description="그중 관리자가 오탐으로 확정한 건수")
 
 
 class HarnessRuleChangeResponse(BaseModel):
