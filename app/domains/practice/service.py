@@ -79,6 +79,17 @@ def submit_answer(
     return _to_out(db, practice_set)
 
 
+def correct_answer(db: Session, answer_id: int, correct_option_id: int) -> None:
+    """이의신청이 승인된 답의 점수 정정. 이미 맞힌 답은 바꾸지 않음. 커밋은 호출 측 담당."""
+    answer = db.get_one(PracticeAnswer, answer_id, with_for_update=True, populate_existing=True)
+    if answer.is_correct or answer.selected_option_id != correct_option_id:
+        return
+    practice_set = db.get_one(PracticeSet, answer.set_id, with_for_update=True, populate_existing=True)
+    answer.is_correct = True
+    practice_set.correct_count += 1
+    db.flush()
+
+
 def _reject_during_exam(db: Session, user_id: int) -> None:
     if is_exam_in_progress(db, user_id):
         raise AppException(PracticeErrorCode.PRACTICE_EXAM_IN_PROGRESS)
