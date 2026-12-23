@@ -1,12 +1,12 @@
 # 이의신청 설계 결정
 
-AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하고 강사가 결정하는 기능.
+AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하고, 강사가 결정하고, 관리자가 문항을 정정하는 기능.
 
 | 항목 | 내용 |
 | --- | --- |
 | 담당 | 최재우 |
 | 코드 위치 | `app/domains/appeal/` |
-| 테이블 | `appeals`, `appeal_decisions` (변경 없음) |
+| 테이블 | `appeals`, `appeal_decisions`, `ai_question_revisions` (변경 없음) |
 | 상위 이슈 | #2 (T-36) |
 
 ## 처리 순서
@@ -16,6 +16,7 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 3. LangGraph `interrupt()`로 중단하고 강사 결정 대기. 서버를 다시 켜도 이어서 처리 가능
 4. 강사가 정정 승인 또는 기존 점수 유지 결정
 5. 정정을 승인하면 신청한 학생의 점수만 1회 정정
+6. 관리자가 강사의 결정을 확인하고 문항의 정답과 해설 정정. 이력 저장
 
 ## 결정 사항
 
@@ -28,7 +29,12 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 - 결과 알림은 따로 저장하지 않음. 화면이 내 신청 목록을 조회해 새 결과를 표시
 - 담당 강의가 아닌 신청은 강사에게 보이지 않음
 - 점수 정정은 `practice.service.correct_answer`를 직접 호출. `tutor/decisions.md`의 성적 정정 MCP 도구가 생기면 `correct_score` 노드만 교체
-- 문제 자체의 정답과 해설 수정은 관리자 기능이며 이번 범위에서 제외. 승인된 신청은 `WAITING_ADMIN_FIX` 상태로 유지
+- 판단은 강사, 문항 수정은 관리자 담당. 문항은 모든 학생이 함께 사용하므로 강사의 결정이 바로 반영되지 않도록 분리
+- 관리자는 강사가 승인한 신청으로만 문항 정정 가능. 정답은 강사가 정한 선택지로 고정하고 해설만 입력
+- 정답이 바뀌면 기존 해설과 어긋나므로 모든 선택지의 해설을 함께 저장
+- 문항을 정정해도 이미 푼 다른 학생의 점수는 유지. 이의신청한 학생만 정정
+- 같은 문항을 여러 학생이 신청한 경우 문항은 한 번만 정정. 같은 정답으로 대기 중인 신청은 함께 완료하고, 정정 후 승인한 신청은 바로 `RESOLVED`
+- 정정 전후의 정답과 해설은 `ai_question_revisions`에 저장하고 `ai_questions.revision_no` 증가
 
 ## 모의시험 확장
 
@@ -39,7 +45,8 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | `appeals.status` | 의미 |
 | --- | --- |
 | `WAITING_INSTRUCTOR` | 강사 결정 대기 |
-| `WAITING_ADMIN_FIX` | 정정 승인, 관리자의 문제 수정 대기 |
+| `WAITING_ADMIN_FIX` | 정정 승인, 관리자의 문항 정정 대기 |
+| `RESOLVED` | 문항 정정 완료 |
 | `REJECTED` | 기존 점수 유지 |
 
 ## API
@@ -50,6 +57,8 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | `GET /api/appeals/me` | 수강생 | 내 신청과 결과. 문제로 이동할 `set_id`, `question_id`, `stem` 포함 |
 | `GET /api/appeals` | 강사 | 담당 강의의 신청 목록과 상세 |
 | `POST /api/appeals/{appeal_id}/decisions` | 강사 | 결정. `decision`, `reason`, 승인 시 `corrected_option_id` |
+| `GET /api/appeals/corrections` | 관리자 | 강사가 승인한 문항 정정 요청 목록과 상세 |
+| `POST /api/appeals/{appeal_id}/correction` | 관리자 | 문항 정정. 모든 선택지의 `explanations` |
 
 ## 오류 코드
 
@@ -57,10 +66,12 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | --- | --- | --- |
 | `APPEAL_INVALID_REQUEST` | 422 | 입력 검증 실패 |
 | `APPEAL_INVALID_CORRECTION` | 422 | 현재 정답이거나 이 문제에 없는 선택지로 정정 |
+| `APPEAL_INVALID_EXPLANATIONS` | 422 | 일부 선택지의 해설 누락 |
 | `APPEAL_ANSWER_NOT_FOUND` | 404 | 없거나 다른 학생의 답 |
 | `APPEAL_NOT_FOUND` | 404 | 없거나 담당하지 않는 강의의 신청 |
 | `APPEAL_ALREADY_EXISTS` | 409 | 이미 신청한 답 |
 | `APPEAL_ALREADY_DECIDED` | 409 | 이미 결정한 신청 |
+| `APPEAL_NOT_WAITING_FIX` | 409 | 강사 승인 전이거나 이미 정정한 신청 |
 
 ## 배포 전 확인
 

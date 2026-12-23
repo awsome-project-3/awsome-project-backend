@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -46,6 +47,25 @@ class AiQuestion(Base):
 
     options: Mapped[list[AiQuestionOption]] = relationship(order_by=AiQuestionOption.label)
     sources: Mapped[list[AiQuestionSource]] = relationship()
+
+
+class AiQuestionRevision(Base):
+    """문제의 정답과 해설을 고친 이력."""
+
+    __tablename__ = "ai_question_revisions"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("ai_questions.id"))
+    appeal_decision_id: Mapped[int | None] = mapped_column(BigInteger)
+    # 고친 뒤의 문제 버전
+    revision_no: Mapped[int]
+    revised_by: Mapped[int] = mapped_column(BigInteger)
+    before_value: Mapped[list] = mapped_column(JSONB)
+    after_value: Mapped[list] = mapped_column(JSONB)
+    note: Mapped[str | None] = mapped_column(Text)
+    revised_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class PracticeSet(Base):

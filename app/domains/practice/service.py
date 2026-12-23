@@ -12,7 +12,12 @@ from app.core.exceptions import AppException
 from app.domains.exam.service import is_exam_in_progress
 from app.domains.practice import repository
 from app.domains.practice.errors import PracticeErrorCode
-from app.domains.practice.models import AiQuestion, PracticeAnswer, PracticeSet
+from app.domains.practice.models import (
+    AiQuestion,
+    AiQuestionRevision,
+    PracticeAnswer,
+    PracticeSet,
+)
 from app.domains.practice.schemas import (
     OptionExplanationOut,
     PracticeAnswerCreate,
@@ -88,6 +93,42 @@ def correct_answer(db: Session, answer_id: int, correct_option_id: int) -> None:
     answer.is_correct = True
     practice_set.correct_count += 1
     db.flush()
+
+
+def correct_question(
+    db: Session,
+    question_id: int,
+    correct_label: int,
+    explanations: dict[int, str],
+    admin_id: int,
+    appeal_decision_id: int,
+) -> None:
+    """문제의 정답과 해설을 고치고 이력 저장. 이미 푼 답의 채점은 유지. 커밋은 호출 측 담당."""
+    question = db.get_one(AiQuestion, question_id, with_for_update=True, populate_existing=True)
+    before = _snapshot(question)
+    for option in question.options:
+        option.is_correct = option.label == correct_label
+        option.explanation = explanations[option.id]
+    question.revision_no += 1
+    question.updated_at = func.now()
+    db.add(
+        AiQuestionRevision(
+            question_id=question_id,
+            appeal_decision_id=appeal_decision_id,
+            revision_no=question.revision_no,
+            revised_by=admin_id,
+            before_value=before,
+            after_value=_snapshot(question),
+        )
+    )
+    db.flush()
+
+
+def _snapshot(question: AiQuestion) -> list[dict]:
+    return [
+        {"label": o.label, "is_correct": o.is_correct, "explanation": o.explanation}
+        for o in question.options
+    ]
 
 
 def _reject_during_exam(db: Session, user_id: int) -> None:

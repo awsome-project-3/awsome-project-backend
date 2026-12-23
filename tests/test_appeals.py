@@ -5,6 +5,7 @@ from sqlalchemy import func, select, text
 
 from app.domains.appeal.errors import AppealErrorCode
 from app.domains.appeal.models import Appeal, AppealDecision
+from app.domains.practice.models import AiQuestion, AiQuestionRevision
 from tests.test_practice import (  # noqa: F401
     DATA,
     OTHER_STUDENT,
@@ -17,7 +18,7 @@ from tests.test_practice import (  # noqa: F401
 from tests.test_practice import URL as PRACTICE_URL
 
 URL = "/api/appeals"
-INSTRUCTOR, OTHER_INSTRUCTOR = 3, 4
+INSTRUCTOR, OTHER_INSTRUCTOR, ADMIN = 3, 4, 5
 OPINION = "기존 정답 유지. 역할을 쓰면 키를 저장하지 않습니다."
 
 
@@ -28,7 +29,8 @@ def course(db, materials, settings, model):  # noqa: F811
         f"ALTER TABLE courses ADD COLUMN instructor_id BIGINT DEFAULT {INSTRUCTOR}",
         "INSERT INTO roles (id, code, name) VALUES (1, 'STUDENT', '학생') ON CONFLICT DO NOTHING",
         "INSERT INTO users (id, email, password_hash, nickname, role_id)"
-        f" VALUES ({STUDENT}, 'a@example.com', 'x', '학생', 1) ON CONFLICT DO NOTHING",
+        f" VALUES ({STUDENT}, 'a@example.com', 'x', '학생', 1),"
+        f" ({OTHER_STUDENT}, 'b@example.com', 'x', '학생2', 1) ON CONFLICT DO NOTHING",
     ):
         db.execute(text(sql))
 
@@ -168,3 +170,112 @@ def test_invalid_requests(client, login, solved):
         ),
     ):
         assert_error(decide(client, login, created["id"], **payload), error)
+
+
+def correct(client, login, review, explanations=None):
+    login(ADMIN, "ADMIN")
+    if explanations is None:
+        explanations = [
+            {"option_id": option["id"], "explanation": f"새 해설 {option['label']}"}
+            for option in review["options"]
+        ]
+    return client.post(f"{URL}/{review['id']}/correction", json={"explanations": explanations})
+
+
+@pytest.fixture
+def approved(client, login, solved):
+    """강사가 학생이 고른 답으로 정정을 승인한 신청."""
+    selected = solved["questions"][0]["answer"]["selected_option_id"]
+    created = appeal(client, solved).json()
+    return decide(
+        client, login, created["id"], decision="APPROVE", corrected_option_id=selected
+    ).json()
+
+
+def test_admin_corrects_question_with_instructors_answer(client, login, approved, start, db):  # noqa: F811
+    login(ADMIN, "ADMIN")
+    requests = client.get(f"{URL}/corrections").json()
+    assert (requests["waiting_count"], requests["items"]) == (1, [approved])
+
+    response = correct(client, login, approved)
+    assert response.status_code == 201
+    body = response.json()
+    selected = approved["selected_option_id"]
+    assert body["status"] == "RESOLVED"
+    assert [o["id"] for o in body["options"] if o["is_correct"]] == [selected]
+    assert client.get(f"{URL}/corrections").json() == {"waiting_count": 0, "items": [body]}
+
+    question = db.get_one(AiQuestion, approved["question_id"])
+    revision = db.scalar(select(AiQuestionRevision))
+    assert (question.revision_no, revision.revision_no, revision.revised_by) == (2, 2, ADMIN)
+    assert revision.appeal_decision_id == db.scalar(select(AppealDecision.id))
+    before, after = (
+        [o["label"] for o in value if o["is_correct"]]
+        for value in (revision.before_value, revision.after_value)
+    )
+    assert before != after == [approved["decision"]["corrected_label"]]
+
+    # 이후에 푸는 학생은 정정한 정답으로 채점
+    fresh = start(OTHER_STUDENT).json()
+    graded = client.post(
+        f"{PRACTICE_URL}/{fresh['id']}/answers",
+        json={"question_id": question.id, "option_id": selected},
+    ).json()["questions"][0]["answer"]
+    assert graded["is_correct"] and graded["correct_option_id"] == selected
+    assert graded["explanations"][0]["explanation"] == "새 해설 1"
+
+
+def test_correction_is_made_once_after_approval(client, login, solved, db):
+    created = appeal(client, solved).json()
+    login(INSTRUCTOR, "INSTRUCTOR")
+    review = client.get(URL).json()["items"][0]
+    assert_error(correct(client, login, review), AppealErrorCode.APPEAL_NOT_WAITING_FIX)
+    decide(
+        client,
+        login,
+        created["id"],
+        decision="APPROVE",
+        corrected_option_id=review["selected_option_id"],
+    )
+    assert correct(client, login, review).status_code == 201
+    assert_error(correct(client, login, review), AppealErrorCode.APPEAL_NOT_WAITING_FIX)
+    assert db.scalar(select(func.count()).select_from(AiQuestionRevision)) == 1
+
+
+def test_correction_needs_every_explanation(client, login, approved):
+    one = [{"option_id": approved["options"][0]["id"], "explanation": "해설"}]
+    assert_error(
+        correct(client, login, approved, one), AppealErrorCode.APPEAL_INVALID_EXPLANATIONS
+    )
+    blank = [{"option_id": o["id"], "explanation": " "} for o in approved["options"]]
+    assert_error(correct(client, login, approved, blank), AppealErrorCode.APPEAL_INVALID_REQUEST)
+
+
+def test_only_admin_corrects_questions(client, login, approved):
+    for user, role in ((STUDENT, "STUDENT"), (INSTRUCTOR, "INSTRUCTOR")):
+        login(user, role)
+        assert client.get(f"{URL}/corrections").status_code == 403
+        assert client.post(f"{URL}/{approved['id']}/correction", json={}).status_code == 403
+
+
+@pytest.mark.parametrize("fixed_first", [True, False])
+def test_same_appeal_by_another_student(client, login, solved, start, db, fixed_first):  # noqa: F811
+    """같은 문항을 두 학생이 신청하면 문항은 한 번만 고치고 두 학생 모두 점수 정정."""
+    selected = solved["questions"][0]["answer"]["selected_option_id"]
+    others = answer(client, start(OTHER_STUDENT).json(), 0, correct=False).json()
+    second = appeal(client, others).json()
+    login(STUDENT)
+    first = appeal(client, solved).json()
+    approve = {"decision": "APPROVE", "corrected_option_id": selected}
+    review = decide(client, login, first["id"], **approve).json()
+    if fixed_first:
+        correct(client, login, review)
+        assert decide(client, login, second["id"], **approve).json()["status"] == "RESOLVED"
+    else:
+        decide(client, login, second["id"], **approve)
+        correct(client, login, review)
+    login(ADMIN, "ADMIN")
+    assert client.get(f"{URL}/corrections").json()["waiting_count"] == 0
+    assert db.scalar(select(func.count()).select_from(AiQuestionRevision)) == 1
+    login(OTHER_STUDENT)
+    assert client.get(f"{PRACTICE_URL}/{others['id']}").json()["correct_count"] == 1

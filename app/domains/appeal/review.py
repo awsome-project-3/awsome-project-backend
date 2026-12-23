@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 WAITING = "WAITING_INSTRUCTOR"
 APPROVED = "WAITING_ADMIN_FIX"
+RESOLVED = "RESOLVED"
 REJECTED = "REJECTED"
 MAX_TOKENS = 600
 
@@ -90,20 +91,26 @@ def _wait_for_instructor(state: AppealState) -> AppealState:
 
 def _save_decision(state: AppealState, runtime: Runtime[AppealContext]) -> None:
     db = runtime.context.db
-    option_id = state["corrected_option_id"]
+    option = (
+        db.get_one(AiQuestionOption, state["corrected_option_id"])
+        if state["corrected_option_id"]
+        else None
+    )
     db.add(
         AppealDecision(
             appeal_id=state["appeal_id"],
             instructor_id=state["instructor_id"],
             decision=state["decision"],
             reason=state["reason"],
-            corrected_answer=str(db.get_one(AiQuestionOption, option_id).label)
-            if option_id
-            else None,
+            corrected_answer=str(option.label) if option else None,
         )
     )
     appeal = db.get_one(Appeal, state["appeal_id"])
-    appeal.status = APPROVED if state["decision"] == "APPROVE" else REJECTED
+    if option is None:
+        appeal.status = REJECTED
+    else:
+        # 다른 학생의 신청으로 문항을 이미 고쳤으면 점수만 정정
+        appeal.status = RESOLVED if option.is_correct else APPROVED
     db.flush()
 
 

@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from sqlalchemy import Row, column, select, table
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.appeal.models import Appeal
+from app.domains.appeal.models import Appeal, AppealDecision
 from app.domains.practice.models import AiQuestion, PracticeAnswer, PracticeSet
 
 # 다른 도메인의 테이블
@@ -40,8 +40,14 @@ def list_my_appeals(db: Session, user_id: int) -> Sequence[Row]:
     ).all()
 
 
-def list_reviews(db: Session, instructor_id: int, appeal_id: int | None = None) -> Sequence[Row]:
-    """담당 강의의 이의신청과 문제, 제출한 답."""
+def list_reviews(
+    db: Session,
+    *,
+    instructor_id: int | None = None,
+    appeal_id: int | None = None,
+    statuses: Sequence[str] = (),
+) -> Sequence[Row]:
+    """이의신청과 문제, 제출한 답. instructor_id를 주면 담당 강의만."""
     query = (
         select(
             Appeal,
@@ -55,13 +61,39 @@ def list_reviews(db: Session, instructor_id: int, appeal_id: int | None = None) 
         .join(_chapters, _chapters.c.id == AiQuestion.chapter_id)
         .join(_courses, _courses.c.id == _chapters.c.course_id)
         .join(_users, _users.c.id == Appeal.user_id)
-        .where(_courses.c.instructor_id == instructor_id)
         .options(selectinload(Appeal.decision), selectinload(AiQuestion.options))
         .order_by(Appeal.id)
+        # 행을 잠근 뒤 다시 조회할 때 최신 값 사용
+        .execution_options(populate_existing=True)
     )
+    if instructor_id is not None:
+        query = query.where(_courses.c.instructor_id == instructor_id)
+    if statuses:
+        query = query.where(Appeal.status.in_(statuses))
     if appeal_id is not None:
         query = query.where(Appeal.id == appeal_id)
     return db.execute(query).all()
+
+
+def list_same_corrections(
+    db: Session, question_id: int, corrected_answer: str, status: str
+) -> Sequence[Appeal]:
+    """같은 문항을 같은 정답으로 고쳐 달라는 신청."""
+    return db.scalars(
+        select(Appeal)
+        .join(PracticeAnswer, PracticeAnswer.id == Appeal.answer_id)
+        .join(AppealDecision, AppealDecision.appeal_id == Appeal.id)
+        .where(
+            PracticeAnswer.question_id == question_id,
+            AppealDecision.corrected_answer == corrected_answer,
+            Appeal.status == status,
+        )
+    ).all()
+
+
+def lock_question(db: Session, question_id: int) -> None:
+    """같은 문항의 결정과 정정을 하나씩 처리하도록 행 잠금."""
+    db.get_one(AiQuestion, question_id, with_for_update=True)
 
 
 def lock_appeal(db: Session, appeal_id: int) -> Appeal:
