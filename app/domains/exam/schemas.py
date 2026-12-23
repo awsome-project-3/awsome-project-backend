@@ -56,6 +56,9 @@ class ExamListItemOut(BaseModel):
     title: str = Field(description="시험 이름")
     question_count: int = Field(description="문항 수")
     time_limit_min: int = Field(description="제한 시간(분)")
+    course_completed: bool = Field(
+        description="강의를 모두 수강했는지. false면 응시 시작 불가(403 EXAM_COURSE_NOT_COMPLETED)"
+    )
     in_progress_session_id: str | None = Field(description="진행 중인 응시 세션 ID. 없으면 null")
     last_result: LastResultOut | None = Field(description="가장 최근에 끝난 응시 결과. 없으면 null")
 

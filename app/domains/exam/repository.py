@@ -20,7 +20,9 @@ exams_t = table(
     column("status"),
 )
 courses_t = table("courses", column("id"), column("title"))
-enrollments_t = table("enrollments", column("user_id"), column("course_id"))
+enrollments_t = table("enrollments", column("user_id"), column("course_id"), column("status"))
+# 강의의 모든 단원을 마친 수강 상태(learning 도메인이 기록)
+ENROLLMENT_COMPLETED = "COMPLETED"
 exam_questions_t = table(
     "exam_questions",
     column("id"),
@@ -126,6 +128,7 @@ class ExamListRow:
     title: str
     question_count: int
     time_limit_min: int
+    course_completed: bool
 
 
 @dataclass(frozen=True)
@@ -166,6 +169,7 @@ def list_published_exams_for_user(db: Session, user_id: int, published: str) -> 
             exams_t.c.title,
             exams_t.c.question_count,
             exams_t.c.time_limit_min,
+            enrollments_t.c.status == ENROLLMENT_COMPLETED,
         )
         .join(courses_t, courses_t.c.id == exams_t.c.course_id)
         .join(
@@ -178,13 +182,10 @@ def list_published_exams_for_user(db: Session, user_id: int, published: str) -> 
     return [ExamListRow(*row) for row in rows]
 
 
-def is_enrolled(db: Session, user_id: int, course_id: int) -> bool:
-    return bool(
-        db.scalar(
-            select(
-                exists().where(enrollments_t.c.user_id == user_id, enrollments_t.c.course_id == course_id)
-            )
-        )
+def get_enrollment_status(db: Session, user_id: int, course_id: int) -> str | None:
+    """수강 상태(IN_PROGRESS, COMPLETED). 수강 등록하지 않았으면 None."""
+    return db.scalar(
+        select(enrollments_t.c.status).where(enrollments_t.c.user_id == user_id, enrollments_t.c.course_id == course_id)
     )
 
 

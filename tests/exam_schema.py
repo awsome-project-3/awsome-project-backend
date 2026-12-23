@@ -33,7 +33,11 @@ def option_id(no: int, label: str) -> int:
 
 DDL = (
     "CREATE TABLE courses (id BIGINT PRIMARY KEY, title VARCHAR(100) NOT NULL)",
-    "CREATE TABLE enrollments (user_id BIGINT, course_id BIGINT, PRIMARY KEY (user_id, course_id))",
+    (
+        "CREATE TABLE enrollments (user_id BIGINT, course_id BIGINT,"
+        # 응시는 수강 완료 후에만 가능하므로 기본값을 COMPLETED로 둔다. 미완료 경우는 테스트에서 바꾼다
+        " status VARCHAR(20) NOT NULL DEFAULT 'COMPLETED', PRIMARY KEY (user_id, course_id))"
+    ),
     (
         "CREATE TABLE exams (id BIGINT PRIMARY KEY, course_id BIGINT NOT NULL, title VARCHAR(100) NOT NULL,"
         " question_count INT NOT NULL, time_limit_min INT NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'DRAFT')"
@@ -93,7 +97,7 @@ def create_exam_tables(db: Session) -> None:
         )
     db.execute(
         text(
-            f"INSERT INTO enrollments VALUES ({STUDENT}, {COURSE}), ({OTHER_STUDENT}, {COURSE}),"
+            f"INSERT INTO enrollments (user_id, course_id) VALUES ({STUDENT}, {COURSE}), ({OTHER_STUDENT}, {COURSE}),"
             f" ({OTHER_STUDENT}, {OTHER_COURSE})"
         )
     )
