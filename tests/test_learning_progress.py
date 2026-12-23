@@ -166,7 +166,49 @@ def test_only_students_can_use_progress(client, login, role) -> None:
         assert res.json()["code"] == "AUTH_STUDENT_REQUIRED"
 
 
-# ---------------------------------------------------------------- 수강 신청·내 수강 목록
+# ---------------------------------------------------------------- 강의 목록·수강 신청·내 수강 목록
+
+
+def test_course_list_shows_active_courses_with_enrollment(client, login) -> None:
+    login(STUDENT)
+    res = client.get("/api/courses")
+    assert res.status_code == 200
+    assert res.json() == {
+        "items": [
+            {
+                "course_id": COURSE,
+                "course_code": "AWS-SAA",
+                "course_title": "강의 1",
+                "total_chapters": 2,
+                "total_sections": 3,
+                "enrolled": True,
+            },
+            {
+                "course_id": OTHER_COURSE,
+                "course_code": "OTHER",
+                "course_title": "강의 2",
+                "total_chapters": 1,
+                "total_sections": 1,
+                "enrolled": False,
+            },
+        ]
+    }
+    login(99)
+    assert [item["enrolled"] for item in client.get("/api/courses").json()["items"]] == [False, False]
+
+
+def test_course_list_reflects_new_enrollment(client, login) -> None:
+    login(STUDENT)
+    client.post(f"/api/courses/{OTHER_COURSE}/enrollment")
+    assert [item["enrolled"] for item in client.get("/api/courses").json()["items"]] == [True, True]
+
+
+@pytest.mark.parametrize("role", ["INSTRUCTOR", "ADMIN"])
+def test_only_students_can_list_courses(client, login, role) -> None:
+    login(STUDENT, role)
+    res = client.get("/api/courses")
+    assert res.status_code == 403
+    assert res.json()["code"] == "AUTH_STUDENT_REQUIRED"
 
 
 def test_my_enrollments_lists_only_own_courses(client, login) -> None:

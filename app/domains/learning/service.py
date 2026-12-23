@@ -6,6 +6,7 @@
 - 섹션 완료는 취소하지 않는다. 같은 섹션을 다시 완료해도 결과는 같다.
 - 섹션은 순서대로 연다. 학습 가능한 섹션은 완료한 섹션과 현재 섹션(학습 순서상 첫 미완료 섹션)이다.
 - 수강 신청은 학생 본인만, ACTIVE 강의만 할 수 있다. 같은 강의를 다시 신청하면 409.
+- 강의 목록은 신청을 받는 ACTIVE 강의만 보여 준다. ACTIVE가 아닌 수강 중 강의는 내 수강 목록에서 본다.
 - 역할 검사(학생만)는 라우터의 require_student가 한다. 여기서는 수강 등록을 확인한다.
 """
 
@@ -15,6 +16,8 @@ from app.core.exceptions import AppException
 from app.domains.learning import repository
 from app.domains.learning.errors import LearningErrorCode
 from app.domains.learning.schemas import (
+    CourseListOut,
+    CourseOut,
     CourseProgressOut,
     EnrollmentOut,
     MyEnrollmentsOut,
@@ -120,6 +123,22 @@ def enroll(db: Session, user_id: int, course_id: int) -> EnrollmentOut:
     db.commit()
     (row,) = repository.list_my_enrollments(db, user_id, course_id)
     return _enrollment_out(row)
+
+
+def list_courses(db: Session, user_id: int) -> CourseListOut:
+    return CourseListOut(
+        items=[
+            CourseOut(
+                course_id=row.course_id,
+                course_code=row.course_code,
+                course_title=row.course_title,
+                total_chapters=row.total_chapters,
+                total_sections=row.total_sections,
+                enrolled=row.enrolled,
+            )
+            for row in repository.list_active_courses(db, user_id)
+        ]
+    )
 
 
 def list_my_enrollments(db: Session, user_id: int) -> MyEnrollmentsOut:

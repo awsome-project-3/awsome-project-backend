@@ -6,6 +6,7 @@
 
 | 메서드 | 경로 | 용도 | 권한 |
 | --- | --- | --- | --- |
+| `GET` | `/api/courses` | 수강 신청을 받는 강의 목록(`CourseListOut`). 강의마다 단원·섹션 수와 수강 신청 여부(`enrolled`) | 학생 |
 | `POST` | `/api/courses/{course_id}/enrollment` | 수강 신청. 201과 수강 정보(`EnrollmentOut`) 반환 | 학생 |
 | `GET` | `/api/enrollments/me` | 로그인한 수강생이 신청한 강의 목록(`MyEnrollmentsOut`) | 학생 |
 | `GET` | `/api/courses/{course_id}/progress` | 로그인한 수강생의 강의별 진도 조회 | 학생, 수강 등록 필수 |
@@ -33,6 +34,7 @@
 | 신청 후 | `enrollments`에 `IN_PROGRESS`로 저장. 바로 목차·본문(`content`)·진도·튜터 API 사용 가능 |
 | 수강 취소 | 지원하지 않음 |
 | 비활성 강의 | 이미 수강 중인 학생은 강의가 ACTIVE가 아니게 돼도 목차·본문·진도를 계속 볼 수 있음. 새 신청만 막음 |
+| 강의 목록 | `courses.status = 'ACTIVE'`인 강의만 강의 ID 순. ACTIVE가 아닌 강의는 수강 중이어도 넣지 않음(내 수강 목록에서 조회). 신청 대상과 같은 기준 |
 | 내 수강 목록 | 본인 `enrollments`만 최근 신청 순. 강의 코드·이름, 신청 시각, 수강 상태·완료 시각, 전체·완료 섹션 수, 진도율 포함. 진도율 계산은 진도 조회 API와 같음 |
 
 `EnrollmentOut`의 `course_id`, `course_code`, `course_title`은 목차 API(`CourseChaptersOut`)와 같은 이름이다.
