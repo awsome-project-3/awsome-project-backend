@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.domains.practice.models import (
     AiQuestion,
+    AiQuestionOption,
+    AiQuestionRevision,
     AiQuestionSource,
     PracticeAnswer,
     PracticeSet,
@@ -105,6 +107,20 @@ def list_questions(
 def list_answers(db: Session, set_id: int) -> dict[int, PracticeAnswer]:
     rows = db.scalars(select(PracticeAnswer).where(PracticeAnswer.set_id == set_id))
     return {row.question_id: row for row in rows}
+
+
+def was_correct(db: Session, answer: PracticeAnswer) -> bool:
+    """제출할 때의 문제 버전으로 채점한 결과. 그 뒤 문제를 고쳤으면 고치기 전 내용으로 확인."""
+    selected = db.get_one(AiQuestionOption, answer.selected_option_id)
+    before = db.scalar(
+        select(AiQuestionRevision.before_value).where(
+            AiQuestionRevision.question_id == answer.question_id,
+            AiQuestionRevision.revision_no == answer.question_revision_no + 1,
+        )
+    )
+    if before is None:
+        return selected.is_correct
+    return any(o["is_correct"] and o["label"] == selected.label for o in before)
 
 
 def list_sources(db: Session, question_ids: Sequence[int]) -> list[SourceRow]:

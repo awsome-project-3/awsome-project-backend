@@ -2,16 +2,23 @@
 
 from collections.abc import Sequence
 
-from sqlalchemy import Row, column, select, table
+from sqlalchemy import Row, String, and_, cast, column, select, table
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.appeal.models import Appeal, AppealDecision
+from app.domains.appeal.models import Appeal, AppealDecision, AuditLog
 from app.domains.practice.models import AiQuestion, PracticeAnswer, PracticeSet
 
 # 다른 도메인의 테이블
 _users = table("users", column("id"), column("nickname"))
 _chapters = table("chapters", column("id"), column("course_id"), column("title"))
 _courses = table("courses", column("id"), column("instructor_id"))
+
+CORRECTION_REJECTED = "APPEAL_CORRECTION_REJECT"
+_is_rejection = and_(
+    AuditLog.action_type == CORRECTION_REJECTED,
+    AuditLog.target_type == "APPEAL",
+    AuditLog.target_id == cast(Appeal.id, String),
+)
 
 
 def lock_answer(db: Session, answer_id: int, user_id: int) -> PracticeAnswer | None:
@@ -29,11 +36,12 @@ def has_appeal(db: Session, answer_id: int) -> bool:
 
 
 def list_my_appeals(db: Session, user_id: int) -> Sequence[Row]:
-    """내 이의신청과 제출한 답, 문제 본문."""
+    """내 이의신청과 제출한 답, 문제 본문, 관리자의 정정 거절."""
     return db.execute(
-        select(Appeal, PracticeAnswer, AiQuestion.stem)
+        select(Appeal, PracticeAnswer, AiQuestion.stem, AuditLog)
         .join(PracticeAnswer, PracticeAnswer.id == Appeal.answer_id)
         .join(AiQuestion, AiQuestion.id == PracticeAnswer.question_id)
+        .outerjoin(AuditLog, _is_rejection)
         .where(Appeal.user_id == user_id)
         .options(selectinload(Appeal.decision))
         .order_by(Appeal.id.desc())
@@ -55,12 +63,14 @@ def list_reviews(
             PracticeAnswer,
             _users.c.nickname,
             _chapters.c.title,
+            AuditLog,
         )
         .join(PracticeAnswer, PracticeAnswer.id == Appeal.answer_id)
         .join(AiQuestion, AiQuestion.id == PracticeAnswer.question_id)
         .join(_chapters, _chapters.c.id == AiQuestion.chapter_id)
         .join(_courses, _courses.c.id == _chapters.c.course_id)
         .join(_users, _users.c.id == Appeal.user_id)
+        .outerjoin(AuditLog, _is_rejection)
         .options(selectinload(Appeal.decision), selectinload(AiQuestion.options))
         .order_by(Appeal.id)
         # 행을 잠근 뒤 다시 조회할 때 최신 값 사용

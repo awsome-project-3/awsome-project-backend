@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app.domains.appeal.errors import AppealErrorCode
-from app.domains.appeal.models import Appeal, AppealDecision
+from app.domains.appeal.models import Appeal, AppealDecision, AuditLog
 from app.domains.practice.models import AiQuestion, AiQuestionRevision
 from tests.test_practice import (  # noqa: F401
     DATA,
@@ -248,6 +248,70 @@ def test_correction_is_made_once_after_approval(client, login, solved, db):
     assert db.scalar(select(func.count()).select_from(AiQuestionRevision)) == 1
 
 
+def reject_correction(client, login, appeal_id, reason="기존 정답이 맞습니다"):
+    login(ADMIN, "ADMIN")
+    return client.post(f"{URL}/{appeal_id}/correction/rejection", json={"reason": reason})
+
+
+def test_admin_rejection_reverts_the_score(client, login, solved, approved, db):
+    login(STUDENT)
+    assert client.get(f"{PRACTICE_URL}/{solved['id']}").json()["correct_count"] == 1
+
+    response = reject_correction(client, login, approved["id"])
+    assert response.status_code == 201
+    body = response.json()
+    assert (body["status"], body["is_answer_correct"]) == ("ADMIN_REJECTED", False)
+    assert body["correction_rejection"]["reason"] == "기존 정답이 맞습니다"
+    # 강사의 결정과 문항은 그대로 유지
+    assert (body["decision"], body["options"]) == (approved["decision"], approved["options"])
+    assert client.get(f"{URL}/corrections").json() == {"waiting_count": 0, "items": [body]}
+    assert db.scalar(select(func.count()).select_from(AiQuestionRevision)) == 0
+    log = db.scalars(select(AuditLog)).one()
+    assert (log.actor_id, log.target_id) == (ADMIN, str(approved["id"]))
+
+    login(STUDENT)
+    reverted = client.get(f"{PRACTICE_URL}/{solved['id']}").json()
+    assert reverted["correct_count"] == 0 and not reverted["questions"][0]["answer"]["is_correct"]
+    assert client.get(f"{URL}/me").json()[0]["correction_rejection"] == body["correction_rejection"]
+
+
+def test_admin_rejection_is_final(client, login, approved):
+    assert_error(
+        reject_correction(client, login, approved["id"], " "),
+        AppealErrorCode.APPEAL_INVALID_REQUEST,
+    )
+    assert reject_correction(client, login, approved["id"]).status_code == 201
+    for again in (
+        reject_correction(client, login, approved["id"]),
+        correct(client, login, approved),
+    ):
+        assert_error(again, AppealErrorCode.APPEAL_NOT_WAITING_FIX)
+
+
+def test_admin_rejection_covers_same_corrections(client, login, solved, approved, start):  # noqa: F811
+    others = answer(client, start(OTHER_STUDENT).json(), 0, correct=False).json()
+    second = appeal(client, others).json()
+    selected = approved["selected_option_id"]
+    decide(client, login, second["id"], decision="APPROVE", corrected_option_id=selected)
+    reject_correction(client, login, approved["id"])
+    assert client.get(f"{URL}/corrections").json()["waiting_count"] == 0
+    login(OTHER_STUDENT)
+    assert client.get(f"{PRACTICE_URL}/{others['id']}").json()["correct_count"] == 0
+
+
+def test_admin_rejection_keeps_originally_correct_answer(client, login, solved, approved, start):  # noqa: F811
+    """제출할 때 맞힌 답은 정정을 거절해도 정답 유지."""
+    right = answer(client, start(OTHER_STUDENT).json(), 0, correct=True).json()
+    correct(client, login, approved)
+    login(OTHER_STUDENT)
+    second = appeal(client, right).json()
+    original = right["questions"][0]["answer"]["selected_option_id"]
+    decide(client, login, second["id"], decision="APPROVE", corrected_option_id=original)
+    assert reject_correction(client, login, second["id"]).json()["is_answer_correct"]
+    login(OTHER_STUDENT)
+    assert client.get(f"{PRACTICE_URL}/{right['id']}").json()["correct_count"] == 1
+
+
 def test_correction_needs_every_explanation(client, login, approved):
     one = [{"option_id": approved["options"][0]["id"], "explanation": "해설"}]
     assert_error(
@@ -262,6 +326,8 @@ def test_only_admin_corrects_questions(client, login, approved):
         login(user, role)
         assert client.get(f"{URL}/corrections").status_code == 403
         assert client.post(f"{URL}/{approved['id']}/correction", json={}).status_code == 403
+        rejected = client.post(f"{URL}/{approved['id']}/correction/rejection", json={"reason": "x"})
+        assert rejected.status_code == 403
 
 
 @pytest.mark.parametrize("fixed_first", [True, False])

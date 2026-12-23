@@ -6,7 +6,7 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | --- | --- |
 | 담당 | 최재우 |
 | 코드 위치 | `app/domains/appeal/` |
-| 테이블 | `appeals`, `appeal_decisions`, `ai_question_revisions` (변경 없음) |
+| 테이블 | `appeals`, `appeal_decisions`, `ai_question_revisions`, `audit_logs` (변경 없음) |
 | 상위 이슈 | #2 (T-36) |
 
 ## 처리 순서
@@ -17,6 +17,7 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 4. 강사가 정정 승인 또는 기존 점수 유지 결정
 5. 정정을 승인하면 신청한 학생의 점수만 1회 정정
 6. 관리자가 강사의 결정을 확인하고 문항의 정답과 해설 정정. 이력 저장
+7. 관리자가 정정을 거절하면 사유를 남기고 학생의 점수를 원래대로 되돌림
 
 ## 결정 사항
 
@@ -31,9 +32,12 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 - 점수 정정은 `practice.service.correct_answer`를 직접 호출. `tutor/decisions.md`의 성적 정정 MCP 도구가 생기면 `correct_score` 노드만 교체
 - 판단은 강사, 문항 수정은 관리자 담당. 문항은 모든 학생이 함께 사용하므로 강사의 결정이 바로 반영되지 않도록 분리
 - 관리자는 강사가 승인한 신청으로만 문항 정정 가능. 정답은 강사가 정한 선택지로 고정하고 해설만 입력
+- 최종 권한은 관리자. 강사가 승인한 정정을 사유와 함께 거절 가능. 거절한 뒤에는 변경 불가
+- 정정을 거절하면 강사 승인으로 오른 점수만 되돌림. 제출할 때 맞힌 답은 유지
+- 거절 사유는 기존 `audit_logs`에 저장 (`action_type` = `APPEAL_CORRECTION_REJECT`, `target_type` = `APPEAL`). 강사 결정은 덮어쓰지 않고 함께 표시
 - 정답이 바뀌면 기존 해설과 어긋나므로 모든 선택지의 해설을 함께 저장
 - 문항을 정정해도 이미 푼 다른 학생의 점수는 유지. 이의신청한 학생만 정정
-- 같은 문항을 여러 학생이 신청한 경우 문항은 한 번만 정정. 같은 정답으로 대기 중인 신청은 함께 완료하고, 정정 후 승인한 신청은 바로 `RESOLVED`
+- 같은 문항을 여러 학생이 신청한 경우 문항은 한 번만 정정. 같은 정답으로 대기 중인 신청은 함께 완료하거나 거절하고, 정정 후 승인한 신청은 바로 `RESOLVED`
 - 정정 전후의 정답과 해설은 `ai_question_revisions`에 저장하고 `ai_questions.revision_no` 증가
 
 ## 모의시험 확장
@@ -48,6 +52,7 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | `WAITING_ADMIN_FIX` | 정정 승인, 관리자의 문항 정정 대기 |
 | `RESOLVED` | 문항 정정 완료 |
 | `REJECTED` | 기존 점수 유지 |
+| `ADMIN_REJECTED` | 강사가 승인한 정정을 관리자가 거절 |
 
 ## API
 
@@ -59,6 +64,7 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | `POST /api/appeals/{appeal_id}/decisions` | 강사 | 결정. `decision`, `reason`, 승인 시 `corrected_option_id` |
 | `GET /api/appeals/corrections` | 관리자 | 강사가 결정한 모든 이의신청과 상세. 문항 정정 대기 먼저 |
 | `POST /api/appeals/{appeal_id}/correction` | 관리자 | 문항 정정. 모든 선택지의 `explanations` |
+| `POST /api/appeals/{appeal_id}/correction/rejection` | 관리자 | 문항 정정 거절. `reason` 500자 이내 |
 
 ## 오류 코드
 
@@ -71,7 +77,7 @@ AI가 질문하기에서 제출한 답의 채점 결과에 이의를 신청하�
 | `APPEAL_NOT_FOUND` | 404 | 없거나 담당하지 않는 강의의 신청 |
 | `APPEAL_ALREADY_EXISTS` | 409 | 이미 신청한 답 |
 | `APPEAL_ALREADY_DECIDED` | 409 | 이미 결정한 신청 |
-| `APPEAL_NOT_WAITING_FIX` | 409 | 강사 승인 전이거나 이미 정정한 신청 |
+| `APPEAL_NOT_WAITING_FIX` | 409 | 강사 승인 전이거나 이미 정정 또는 거절한 신청 |
 
 ## 배포 전 확인
 

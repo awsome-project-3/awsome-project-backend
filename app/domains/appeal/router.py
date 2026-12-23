@@ -12,6 +12,7 @@ from app.domains.appeal import service
 from app.domains.appeal.errors import AppealErrorCode
 from app.domains.appeal.schemas import (
     AppealCorrectionCreate,
+    AppealCorrectionReject,
     AppealCreate,
     AppealDecisionCreate,
     AppealOut,
@@ -98,6 +99,26 @@ def correct_question(
     appeal_id: int, payload: AppealCorrectionCreate, user: Admin, db: Db
 ) -> AppealReviewOut:
     return service.correct(db, user.id, appeal_id, payload)
+
+
+@router.post(
+    "/{appeal_id}/correction/rejection",
+    status_code=status.HTTP_201_CREATED,
+    summary="문항 정정 거절",
+    description="강사가 승인한 정정을 사유와 함께 거절. 문항은 그대로 두고 학생의 점수를 원래대로 되돌림."
+    " 같은 정답으로 정정을 기다리는 신청도 함께 거절",
+    responses=error_responses(
+        AuthErrorCode.AUTH_REQUIRED,
+        AuthErrorCode.AUTH_ADMIN_REQUIRED,
+        AppealErrorCode.APPEAL_NOT_FOUND,
+        AppealErrorCode.APPEAL_NOT_WAITING_FIX,
+        AppealErrorCode.APPEAL_INVALID_REQUEST,
+    ),
+)
+def reject_correction(
+    appeal_id: int, payload: AppealCorrectionReject, user: Admin, db: Db
+) -> AppealReviewOut:
+    return service.reject_correction(db, user.id, appeal_id, payload)
 
 
 @router.post(
