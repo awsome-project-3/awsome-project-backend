@@ -14,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from sqlalchemy.orm import Session
 
+from app.core.metrics import measure_tutor_stage
 from app.domains.harness.gateway import (
     GuardedResult,
     HarnessContext,
@@ -65,6 +66,7 @@ class TutorState(TypedDict, total=False):
     docs_searched: bool
 
 
+@measure_tutor_stage("check")
 def _check(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
     context = runtime.context
     result = check_question(context.db, "TUTOR", state["question"], context.harness)
@@ -106,6 +108,7 @@ def _queries(state: TutorState) -> list[str]:
     return [question, f"{asked[-1]}\n{question}"]
 
 
+@measure_tutor_stage("search_materials")
 async def _search_materials(
     state: TutorState, runtime: Runtime[TutorContext]
 ) -> TutorState:
@@ -141,6 +144,7 @@ async def _search_materials(
     }
 
 
+@measure_tutor_stage("search_docs")
 async def _search_docs(
     state: TutorState, runtime: Runtime[TutorContext]
 ) -> TutorState:

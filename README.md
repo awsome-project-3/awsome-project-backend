@@ -47,4 +47,5 @@ AWSome은 AWS를 공부하는 학습자가 AI 튜터에게 궁금한 점을 질�
 - [공통 개발 컨벤션](.github/docs/conventions.md)
 - [도메인별 설계 결정](.github/docs/)
 - [이미지와 CI/CD 설계](.github/docs/deploy/decisions.md)
+- [시스템 상태 설계](.github/docs/monitoring/decisions.md)
 - [YOLO 자리 확인 모델 경량화(모델 버전·측정 환경·재현 명령)](tools/yolo/README.md)
