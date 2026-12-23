@@ -123,6 +123,18 @@ def test_start_rejected_when_not_enrolled(client, login) -> None:
     assert_error(start(client), ExamErrorCode.EXAM_NOT_ENROLLED)
 
 
+def test_start_rejected_until_course_completed(client, login, db) -> None:
+    db.execute(text(f"UPDATE enrollments SET status = 'IN_PROGRESS' WHERE user_id = {STUDENT}"))
+    login(STUDENT)
+    assert_error(start(client), ExamErrorCode.EXAM_COURSE_NOT_COMPLETED)
+    assert _session_count(db) == 0
+    assert [e["course_completed"] for e in client.get("/api/exams").json()["exams"]] == [False]
+
+    db.execute(text(f"UPDATE enrollments SET status = 'COMPLETED' WHERE user_id = {STUDENT}"))
+    assert client.get("/api/exams").json()["exams"][0]["course_completed"] is True
+    assert start(client).status_code == 201
+
+
 def test_second_start_rejected_while_in_progress(client, login, db) -> None:
     login(STUDENT)
     assert start(client).status_code == 201
