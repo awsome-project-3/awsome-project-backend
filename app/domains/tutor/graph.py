@@ -1,4 +1,7 @@
-"""튜터 질의응답 그래프: 질문 검사 → 학습 자료 검색 → 답변 생성, 근거가 없으면 AWS 문서 검색."""
+"""튜터 질의응답 그래프: 질문 검사 → 학습 자료 검색 → 답변 생성, 근거가 없으면 AWS 문서 검색.
+
+시험 중에는 검색 없이 응시 방법만 답변.
+"""
 
 import asyncio
 import logging
@@ -16,6 +19,7 @@ from app.domains.harness.gateway import (
     HarnessContext,
     check_question,
     guarded_completion,
+    is_exam_help_only,
 )
 from app.domains.tutor.aws_docs import AwsDocsError, search_aws_docs
 from app.domains.tutor.materials import MaterialsError, search_materials
@@ -23,6 +27,7 @@ from app.domains.tutor.materials import MaterialsError, search_materials
 logger = logging.getLogger(__name__)
 
 PROMPT = Path(__file__).with_name("prompt.md").read_text(encoding="utf-8")
+EXAM_PROMPT = Path(__file__).with_name("exam_prompt.md").read_text(encoding="utf-8")
 NOT_FOUND = "학습 자료에서 찾지 못했습니다."
 AWS_DOCS_LIMIT = 3
 MAX_STEPS = 10
@@ -64,6 +69,31 @@ def _check(state: TutorState, runtime: Runtime[TutorContext]) -> TutorState:
     context = runtime.context
     result = check_question(context.db, "TUTOR", state["question"], context.harness)
     return {"result": result, "question": result.content}
+
+
+def _after_check(state: TutorState, runtime: Runtime[TutorContext]) -> str:
+    if not state["result"].passed:
+        return END
+    context = runtime.context
+    if is_exam_help_only(context.db, context.harness):
+        return "answer_exam_help"
+    return "search_materials"
+
+
+async def _answer_exam_help(
+    state: TutorState, runtime: Runtime[TutorContext]
+) -> TutorState:
+    # 이전 대화의 AWS 설명을 이어서 답하지 않도록 이번 질문만 전달
+    result = await guarded_completion(
+        runtime.context.db,
+        "TUTOR",
+        [
+            {"role": "system", "content": EXAM_PROMPT},
+            {"role": "user", "content": state["question"]},
+        ],
+        runtime.context.harness,
+    )
+    return {"result": result}
 
 
 def _queries(state: TutorState) -> list[str]:
@@ -191,15 +221,15 @@ def _after_answer(state: TutorState) -> str:
 
 _builder = StateGraph(TutorState, context_schema=TutorContext)
 _builder.add_node("check", _check)
+_builder.add_node("answer_exam_help", _answer_exam_help)
 _builder.add_node("search_materials", _search_materials)
 _builder.add_node("search_docs", _search_docs)
 _builder.add_node("answer", _answer)
 _builder.add_edge(START, "check")
 _builder.add_conditional_edges(
-    "check",
-    lambda state: "search_materials" if state["result"].passed else END,
-    ["search_materials", END],
+    "check", _after_check, ["search_materials", "answer_exam_help", END]
 )
+_builder.add_edge("answer_exam_help", END)
 # AWS 문서 검색은 약 3초가 걸려 학습 자료로 답할 수 없을 때만 실행
 _builder.add_conditional_edges(
     "search_materials",

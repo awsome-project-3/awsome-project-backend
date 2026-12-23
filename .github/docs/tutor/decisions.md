@@ -38,6 +38,7 @@
 - 체크포인터는 PostgreSQL (파드 재시작 후 같은 `thread_id`로 재개)
 - 근거 청크가 없거나 유사도 기준 미달이면 "자료에서 찾지 못했다"로 응답
 - 튜터 검색 범위는 완료한 단원과 현재 단원. 질문마다 `chapter_id`, `section_id`를 필수로 전달하며 검색에는 `chapter_id`만 사용
+- 모의시험 중에는 학습 자료와 AWS 문서를 검색하지 않고 응시 방법만 답변. 안내 내용은 `exam_prompt.md`이며 [모의시험 설계](../exam/decisions.md)가 바뀌면 함께 수정. `EXAM-SCOPE` 규칙을 끄면 평소처럼 답변
 - 잠긴 섹션에서는 질문 거부. 잠금 규칙은 [학습 진도 설계](../learning/decisions.md#진도-규칙) 기준. 모의시험 중에는 전 단원에서 출제되므로 확인 제외
 - 완료한 단원은 RAG 검색 서비스가 `chapter_progress`의 `COMPLETED` 상태로 확인
 - 체크포인터는 이의신청·차단 신고 HITL 구현 때 추가. 대화 기록은 `tutor_messages`에서 조회

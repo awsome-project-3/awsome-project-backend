@@ -91,7 +91,7 @@ def test_list_counts_recent_blocks_and_false_positives(admin, db, rules, config_
     response = admin.get(URL)
     assert response.status_code == 200
     items = {item["rule_code"]: item for item in response.json()}
-    assert len(items) == 6
+    assert len(items) == 7
     counts = {
         code: (item["blocked_count_30d"], item["false_positive_count_30d"])
         for code, item in items.items()
@@ -131,7 +131,7 @@ def test_update_applies_to_next_question_and_is_recorded(admin, ask, rules, db):
     snapshot = db.scalar(
         select(HarnessConfigVersion.snapshot).where(HarnessConfigVersion.version_no == 3)
     )
-    assert len(snapshot) == 6
+    assert len(snapshot) == 7
     assert snapshot["TOKEN-LIMIT"] == latest["after_value"]
 
 
@@ -265,12 +265,12 @@ def test_simultaneous_updates_get_separate_versions(engine):
             versions = db.scalars(
                 select(HarnessConfigVersion).order_by(HarnessConfigVersion.version_no)
             ).all()
-            assert [version.version_no for version in versions] == [1, 2, 3, 4, 5, 6, 7]
+            assert [version.version_no for version in versions] == list(range(1, len(rule_ids) + 2))
             disabled = [
                 sum(not value["enabled"] for value in version.snapshot.values())
                 for version in versions
             ]
-            assert disabled == [0, 1, 2, 3, 4, 5, 6]
+            assert disabled == list(range(len(rule_ids) + 1))
     finally:
         with Session(engine) as db:
             for table in (HarnessRuleChange, HarnessConfigVersion, HarnessRule):

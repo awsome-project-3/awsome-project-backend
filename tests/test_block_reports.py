@@ -7,7 +7,7 @@ from app.domains.harness.models import BlockReport, GuardrailDecision, HarnessEv
 URL = "/api/block-reports"
 STUDENT = 1
 OTHER_STUDENT = 2
-INSTRUCTOR = 3
+ADMIN = 9
 
 
 def assert_error(response, error: HarnessErrorCode) -> None:
@@ -37,19 +37,19 @@ def test_student_reports_own_block_and_reads_it(client, login, event):
 
     assert created.status_code == 201
     body = created.json()
-    assert body["status"] == "WAITING_INSTRUCTOR"
+    assert body["status"] == "WAITING_ADMIN"
     assert body["reason"] == "정상 질문"
     assert body["decision"] is None
     assert client.get(f"{URL}/{body['id']}").json() == body
 
 
-def test_report_shows_instructor_decision(client, login, event, db):
+def test_report_shows_admin_decision(client, login, event, db):
     login(STUDENT)
     report_id = client.post(URL, json={"event_id": event.id, "reason": "사유"}).json()["id"]
     db.add(
         GuardrailDecision(
             report_id=report_id,
-            decided_by=INSTRUCTOR,
+            decided_by=ADMIN,
             decision="KEEP_BLOCK",
             reason="지시 변경 시도",
         )

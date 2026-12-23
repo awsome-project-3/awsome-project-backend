@@ -11,6 +11,8 @@ from app.domains.learning.router import router as learning_router
 from app.domains.practice.router import router as practice_router
 from app.domains.rag.router import admin_router as rag_admin_router
 from app.domains.tutor.router import router as tutor_router
+from app.domains.yolo.router import admin_router as yolo_admin_router
+from app.domains.yolo.router import router as yolo_router
 
 # 로그인 없이 호출 가능한 API. 추가 시 리뷰에서 공개 사유 확인
 public_router = APIRouter()
@@ -27,6 +29,8 @@ protected_router.include_router(learning_router)
 protected_router.include_router(practice_router)
 protected_router.include_router(tutor_router)
 protected_router.include_router(rag_admin_router)
+protected_router.include_router(yolo_router)
+protected_router.include_router(yolo_admin_router)
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(public_router)

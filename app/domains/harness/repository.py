@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import Row, Select, column, func, select, table
+from sqlalchemy import ColumnElement, Row, column, func, or_, select, table
 from sqlalchemy.orm import Session
 
 from app.domains.harness.models import (
@@ -18,7 +18,8 @@ from app.domains.harness.models import (
 )
 
 # 다른 도메인의 테이블
-_courses = table("courses", column("id"), column("title"), column("instructor_id"))
+_courses = table("courses", column("id"), column("title"))
+_users = table("users", column("id"), column("nickname"))
 _messages = table("tutor_messages", column("id"), column("content"))
 
 
@@ -52,44 +53,6 @@ def get_report(db: Session, report_id: int) -> BlockReport | None:
 def lock_report(db: Session, report_id: int) -> BlockReport | None:
     """같은 신고의 결정을 한 번에 하나씩 처리."""
     return db.get(BlockReport, report_id, with_for_update=True, populate_existing=True)
-
-
-def _select_reviews(*columns: object) -> Select:
-    return (
-        select(
-            BlockReport,
-            HarnessEvent,
-            HarnessRule,
-            _courses.c.title.label("course_title"),
-            _courses.c.instructor_id,
-            _messages.c.content.label("question"),
-            *columns,
-        )
-        .join(HarnessEvent, HarnessEvent.id == BlockReport.event_id)
-        .join(HarnessRule, HarnessRule.id == HarnessEvent.rule_id)
-        .join(_courses, _courses.c.id == HarnessEvent.course_id)
-        .join(_messages, _messages.c.id == HarnessEvent.message_id)
-    )
-
-
-def get_review(db: Session, report_id: int) -> Row | None:
-    return db.execute(_select_reviews().where(BlockReport.id == report_id)).first()
-
-
-def list_reviews(db: Session, instructor_id: int) -> Sequence[Row]:
-    return db.execute(
-        _select_reviews()
-        .where(_courses.c.instructor_id == instructor_id)
-        .order_by(BlockReport.id.desc())
-    ).all()
-
-
-def list_decisions(db: Session) -> Sequence[Row]:
-    return db.execute(
-        _select_reviews(GuardrailDecision)
-        .join(GuardrailDecision, GuardrailDecision.report_id == BlockReport.id)
-        .order_by(GuardrailDecision.id.desc())
-    ).all()
 
 
 def get_decision(db: Session, report_id: int) -> GuardrailDecision | None:
@@ -139,6 +102,10 @@ def lock_rules(db: Session) -> None:
     db.execute(select(HarnessRule.id).order_by(HarnessRule.id).with_for_update())
 
 
+def _is_recent() -> ColumnElement[bool]:
+    return HarnessEvent.occurred_at >= func.now() - timedelta(days=30)
+
+
 def get_recent_counts(db: Session) -> dict[int, tuple[int, int]]:
     """규칙별 최근 30일 차단 건수와 그중 오탐으로 확정된 건수."""
     rows = db.execute(
@@ -151,10 +118,31 @@ def get_recent_counts(db: Session) -> dict[int, tuple[int, int]]:
         )
         .outerjoin(BlockReport, BlockReport.event_id == HarnessEvent.id)
         .outerjoin(GuardrailDecision, GuardrailDecision.report_id == BlockReport.id)
-        .where(HarnessEvent.occurred_at >= func.now() - timedelta(days=30))
+        .where(_is_recent())
         .group_by(HarnessEvent.rule_id)
     )
     return {rule_id: (blocked, false_positive) for rule_id, blocked, false_positive in rows}
+
+
+def list_events(db: Session, waiting_status: str) -> Sequence[Row]:
+    """최근 30일 차단 기록과 신고 (최신순). 결정을 기다리는 신고는 기간과 관계없이 포함."""
+    return db.execute(
+        select(
+            HarnessEvent,
+            HarnessRule,
+            BlockReport,
+            _users.c.nickname,
+            _courses.c.title.label("course_title"),
+            _messages.c.content.label("question"),
+        )
+        .join(HarnessRule, HarnessRule.id == HarnessEvent.rule_id)
+        .join(_users, _users.c.id == HarnessEvent.user_id)
+        .join(_courses, _courses.c.id == HarnessEvent.course_id)
+        .join(_messages, _messages.c.id == HarnessEvent.message_id)
+        .outerjoin(BlockReport, BlockReport.event_id == HarnessEvent.id)
+        .where(or_(_is_recent(), BlockReport.status == waiting_status))
+        .order_by(HarnessEvent.id.desc())
+    ).all()
 
 
 def get_rule_changes(db: Session, rule_id: int) -> list[tuple[HarnessRuleChange, int]]:

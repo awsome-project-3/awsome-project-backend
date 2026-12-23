@@ -1,4 +1,4 @@
-"""수강·학습 진도 API: 수강 신청, 내 수강 목록, 섹션 완료 기록, 강의별 진도 조회."""
+"""수강·학습 진도 API: 강의 목록, 수강 신청, 내 수강 목록, 섹션 완료 기록, 강의별 진도 조회."""
 
 from typing import Annotated
 
@@ -13,6 +13,7 @@ from app.domains.auth.errors import AuthErrorCode
 from app.domains.learning import service
 from app.domains.learning.errors import LearningErrorCode
 from app.domains.learning.schemas import (
+    CourseListOut,
     CourseProgressOut,
     EnrollmentOut,
     MyEnrollmentsOut,
@@ -25,6 +26,19 @@ router = APIRouter(
 
 Db = Annotated[Session, Depends(get_db)]
 User = Annotated[CurrentUser, Depends(require_student)]  # 강사·관리자는 403 AUTH_STUDENT_REQUIRED
+
+
+@router.get(
+    "/courses",
+    response_model=CourseListOut,
+    summary="강의 목록 조회",
+    description=(
+        "수강 신청을 받는 강의(ACTIVE)를 강의 ID 순으로 반환. 강의마다 단원·섹션 수와 로그인한 수강생의 수강 신청 여부 포함. "
+        "ACTIVE가 아닌 강의는 수강 중이어도 포함하지 않으며 내 수강 목록에서 조회."
+    ),
+)
+def list_courses(db: Db, user: User) -> CourseListOut:
+    return service.list_courses(db, user.id)
 
 
 @router.post(

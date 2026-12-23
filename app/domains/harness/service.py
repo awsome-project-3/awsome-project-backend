@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from pydantic import ValidationError
-from sqlalchemy import Row, func
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,11 +24,8 @@ from app.domains.harness.schemas import (
     BlockReportCreate,
     BlockReportDecision,
     BlockReportDecisionCreate,
-    BlockReportDecisionRecord,
-    BlockReportList,
     BlockReportResponse,
-    BlockReportReview,
-    BlockReportSummary,
+    HarnessEventItem,
     HarnessRuleChangeResponse,
     HarnessRuleCreate,
     HarnessRuleListItem,
@@ -91,75 +88,44 @@ def get_block_report(db: Session, user_id: int, report_id: int) -> BlockReportRe
     return _to_response(report, _to_decision(db, decision, hidden))
 
 
-def list_block_reports(db: Session, instructor_id: int) -> BlockReportList:
-    items = [
-        BlockReportSummary(**_summary(row))
-        for row in repository.list_reviews(db, instructor_id)
-    ]
-    return BlockReportList(
-        waiting_count=sum(item.status == review.WAITING for item in items), items=items
-    )
-
-
-def get_block_report_review(
-    db: Session, instructor_id: int, report_id: int
-) -> BlockReportReview:
-    row = repository.get_review(db, report_id)
-    if row is None:
-        raise AppException(HarnessErrorCode.HARNESS_REPORT_NOT_FOUND)
-    if row.instructor_id != instructor_id:
-        raise AppException(HarnessErrorCode.HARNESS_REVIEW_FORBIDDEN)
-    return BlockReportReview(
-        **_summary(row),
-        rule_description=row.HarnessRule.description,
-        occurred_at=row.HarnessEvent.occurred_at,
-        decision=_to_decision(db, repository.get_decision(db, report_id), hidden=False),
-    )
-
-
 def decide_block_report(
-    db: Session, instructor_id: int, report_id: int, payload: BlockReportDecisionCreate
-) -> BlockReportReview:
+    db: Session, admin_id: int, report_id: int, payload: BlockReportDecisionCreate
+) -> BlockReportResponse:
     report = repository.lock_report(db, report_id)
-    get_block_report_review(db, instructor_id, report_id)
+    if report is None:
+        raise AppException(HarnessErrorCode.HARNESS_REPORT_NOT_FOUND)
     if report.status != review.WAITING:
         raise AppException(HarnessErrorCode.HARNESS_ALREADY_DECIDED)
     try:
-        review.resume_review(
-            db, report, instructor_id, payload.decision, payload.reason
-        )
+        review.resume_review(db, report, admin_id, payload.decision, payload.reason)
     except (LlmError, SearchUnavailable, MaterialsRejected) as error:
         db.rollback()
         raise AppException(HarnessErrorCode.HARNESS_REGENERATION_FAILED) from error
     db.commit()
-    return get_block_report_review(db, instructor_id, report_id)
+    return _to_reviewed(db, report)
 
 
-def list_block_report_decisions(db: Session) -> list[BlockReportDecisionRecord]:
+def list_events(db: Session) -> list[HarnessEventItem]:
     return [
-        BlockReportDecisionRecord(
-            **_summary(row),
-            decision=row.GuardrailDecision.decision,
-            decision_reason=row.GuardrailDecision.reason,
-            decided_by=row.GuardrailDecision.decided_by,
-            decided_at=row.GuardrailDecision.decided_at,
+        HarnessEventItem(
+            id=row.HarnessEvent.id,
+            occurred_at=row.HarnessEvent.occurred_at,
+            context=row.HarnessEvent.context,
+            rule_code=row.HarnessRule.rule_code,
+            rule_description=row.HarnessRule.description,
+            student_nickname=row.nickname,
+            course_title=row.course_title,
+            question=row.question,
+            report=row.BlockReport and _to_reviewed(db, row.BlockReport),
         )
-        for row in repository.list_decisions(db)
+        for row in repository.list_events(db, review.WAITING)
     ]
 
 
-def _summary(row: Row) -> dict:
-    return {
-        "id": row.BlockReport.id,
-        "status": row.BlockReport.status,
-        "created_at": row.BlockReport.created_at,
-        "course_id": row.HarnessEvent.course_id,
-        "course_title": row.course_title,
-        "context": row.HarnessEvent.context,
-        "rule_code": row.HarnessRule.rule_code,
-        "question": row.question,
-        "reason": row.BlockReport.reason,
-    }
+def _to_reviewed(db: Session, report: BlockReport) -> BlockReportResponse:
+    """관리자용. 시험 중이어도 다시 만든 답변 포함."""
+    decision = repository.get_decision(db, report.id)
+    return _to_response(report, _to_decision(db, decision, hidden=False))
 
 
 def _to_decision(
