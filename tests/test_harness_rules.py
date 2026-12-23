@@ -91,7 +91,7 @@ def test_list_counts_recent_blocks_and_false_positives(admin, db, rules, config_
     response = admin.get(URL)
     assert response.status_code == 200
     items = {item["rule_code"]: item for item in response.json()}
-    assert len(items) == 7
+    assert len(items) == 8
     counts = {
         code: (item["blocked_count_30d"], item["false_positive_count_30d"])
         for code, item in items.items()
@@ -131,7 +131,7 @@ def test_update_applies_to_next_question_and_is_recorded(admin, ask, rules, db):
     snapshot = db.scalar(
         select(HarnessConfigVersion.snapshot).where(HarnessConfigVersion.version_no == 3)
     )
-    assert len(snapshot) == 7
+    assert len(snapshot) == 8
     assert snapshot["TOKEN-LIMIT"] == latest["after_value"]
 
 

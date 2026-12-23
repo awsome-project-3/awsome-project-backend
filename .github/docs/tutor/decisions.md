@@ -45,6 +45,31 @@
 - 수강 여부(`enrollments`)와 응시 상태(`exam_sessions`)는 담당 도메인의 공개 서비스가 없어 튜터 리포지토리에서 직접 조회. 서비스가 생기면 교체
 - 임베딩은 Bedrock `amazon.titan-embed-text-v2:0`, 1024차원, 정규화 사용, 코사인 유사도. 학습 자료 저장과 질문 검색에 같은 값 사용
 
+## 로컬 실행 준비
+
+| 용도 | 서비스 | 필요한 설정 |
+| --- | --- | --- |
+| 학습 자료 검색 | Bedrock Titan | `aws login`, `RAG_EMBEDDING_BACKEND=bedrock` |
+| 답변 작성·검사 | OpenAI | `OPENAI_API_KEY`, DB `model_settings`의 모델 |
+
+- `RAG_EMBEDDING_BACKEND` 기본값 `hash`는 테스트용. Titan으로 적재한 학습 자료를 찾지 못해 AWS 공식 문서로 답변
+- `.env`는 `uvicorn app.main:app --env-file .env`로 실행해야 적용
+- `aws login` 인증을 읽으려면 `botocore[crt]` 필요. `requirements.txt`에 추가했으므로 다시 설치
+- `model_settings`가 비어 있으면 튜터가 500 오류로 실패. DB를 새로 만들면 아래 초기값 등록
+
+```sql
+INSERT INTO model_settings (feature, primary_model, learner_daily_limit, daily_budget_usd, updated_by)
+SELECT f.feature, f.model, 50, 10.00,
+       (SELECT min(u.id) FROM users u JOIN roles r ON r.id = u.role_id WHERE r.code = 'ADMIN')
+FROM (VALUES ('TUTOR', 'openai/gpt-5.6-luna'), ('JUDGE', 'openai/gpt-5.4-mini')) AS f(feature, model)
+ON CONFLICT (feature) DO NOTHING;
+```
+
+| 화면 문구 | 확인할 것 |
+| --- | --- |
+| 요청을 처리하지 못했습니다 | AWS 로그인 만료, `botocore[crt]` 설치, `model_settings` 초기값, 백엔드 실행 여부 |
+| 답변을 만들지 못했습니다 | `OPENAI_API_KEY` 입력 여부 |
+
 ## MCP 도구
 
 MCP(Model Context Protocol)는 AI 에이전트가 외부 기능을 호출하는 표준 방식. 튜터 그래프에서 사용하는 도구는 3개.

@@ -12,6 +12,7 @@ langgraph
 langgraph-checkpoint-postgres
 litellm
 boto3
+botocore[crt]
 
 # RAG
 pydantic-settings
