@@ -24,7 +24,7 @@
 | 작업 번호 | 작업 | 요구사항 |
 | --- | --- | --- |
 | T-10 | HARNESS.md 초안 (차단 규칙·근거, 예상 오탐 5개 이상, 상태 기록 보관 기간) | H-9, V-2 |
-| T-28 | LiteLLM 설정 (Bedrock 운영 모델 + OpenAI 비교 모델), 호출 로그 | H-2, C-8 |
+| T-28 | LiteLLM 설정 (OpenAI 운영 모델 + Bedrock 비교 모델), 호출 로그 | H-2, C-8 |
 | T-48 | 호출 전: 개인정보 마스킹, 프롬프트 인젝션 검사 | H-3 |
 | T-49 | 호출 후: 응답 안전성, 시험 중 정답 금지 | H-4 |
 | T-50 | 실행 제한: 최대 단계 수, 토큰 상한, 학습자별 사용량 | H-5 |
@@ -103,6 +103,7 @@ async def guarded_completion(
 - 차단 시 전달받은 `db` 세션에 이벤트 저장. 커밋은 호출한 쪽에서 처리
 - 최대 단계 수 제한은 튜터 그래프 실행 설정에서 처리
 - `model_settings`에 `TUTOR`, `JUDGE` 등 사용하는 기능의 초기값이 있어야 동작
+- 운영 모델은 `TUTOR` `openai/gpt-5.6-luna`, `JUDGE` `openai/gpt-5.4-mini`. 비용 절감을 위해 Bedrock Claude에서 교체, 환경 변수 `OPENAI_API_KEY` 필요
 
 ### 초기 규칙 등록
 
