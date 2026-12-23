@@ -35,7 +35,7 @@ class SwitchableEmbedder(HashEmbedder):
 def _user(s: Session, login: str, role: str) -> int:
     return s.execute(
         text(
-            "INSERT INTO users (role_id, login_id, password_hash, display_name) "
+            "INSERT INTO users (role_id, email, password_hash, nickname) "
             "SELECT id, :l, 'x', :l FROM roles WHERE code = :r RETURNING id"
         ),
         {"l": login, "r": role},

@@ -60,7 +60,7 @@ python -m app.domains.practice.seed
 
 ## 배포 전 확인
 
-ERD에 추가된 선택지별 해설 컬럼이 DB에 필요.
+ERD에 추가된 선택지별 해설 컬럼이 DB에 필요. `migrations/`의 `0007_ai_option_explanation`으로 적용.
 
 ```sql
 ALTER TABLE ai_question_options ADD COLUMN IF NOT EXISTS explanation TEXT;

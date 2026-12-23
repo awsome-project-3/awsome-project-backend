@@ -1,0 +1,64 @@
+name: Deploy
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 배포가 겹치지 않도록 순서대로 실행
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  image:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # OIDC 토큰 발급
+    strategy:
+      matrix:
+        include:
+          - repository: awsome-prod-api
+            dockerfile: Dockerfile
+          - repository: awsome-prod-rag-lambda
+            dockerfile: Dockerfile.lambda
+    env:
+      REPOSITORY: ${{ matrix.repository }}
+      DOCKERFILE: ${{ matrix.dockerfile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # AWS 권한을 받기 전에 빌드해 외부 패키지 설치 과정에 권한이 노출되지 않음
+      # provenance 정보가 붙은 이미지는 Lambda에서 사용 불가
+      - name: Build image
+        run: docker build --provenance=false -f "$DOCKERFILE" -t "$REPOSITORY:$GITHUB_SHA" .
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        id: aws
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true # 공개 로그에서 계정 ID 가림
+
+      # 태그 덮어쓰기가 금지되어 있어 같은 커밋을 다시 실행하면 업로드 생략
+      - name: Push image
+        env:
+          REGISTRY: ${{ steps.aws.outputs.aws-account-id }}.dkr.ecr.ap-northeast-2.amazonaws.com
+        run: |
+          found=$(aws ecr batch-get-image --repository-name "$REPOSITORY" \
+            --image-ids imageTag="$GITHUB_SHA" --query 'length(images)' --output text)
+          if [ "$found" != "0" ]; then
+            echo "이미 업로드된 이미지"
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          docker tag "$REPOSITORY:$GITHUB_SHA" "$REGISTRY/$REPOSITORY:$GITHUB_SHA"
+          docker push --quiet "$REGISTRY/$REPOSITORY:$GITHUB_SHA"

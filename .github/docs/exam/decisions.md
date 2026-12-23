@@ -169,7 +169,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 
 ### 1.5 스키마 변경 (ERD 대비)
 
-마이그레이션은 저장소에 없으므로 아래 SQL을 각 환경 DB에 적용한다. 되돌릴 때는 순서를 거꾸로 한다.
+`migrations/`의 `0005_exam_multi_answer_scored`로 적용한다. 내용은 아래 SQL과 같다.
 
 ```sql
 -- 기존 문항은 TRUE로 채운 뒤 기본값을 뺀다(ERD에 기본값 없음)

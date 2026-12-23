@@ -1,0 +1,15 @@
+# 이미지에 필요한 것만 포함. .env, 테스트, 로컬 자료 제외
+*
+!app
+!content
+!migrations
+!data
+data/*
+!data/rag
+data/rag/*
+!data/rag/manifest.jsonl
+!alembic.ini
+!requirements.txt
+!constraints.txt
+**/__pycache__
+**/*.pyc
