@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi import Path as PathParam
 from sqlalchemy.orm import Session
 
@@ -35,11 +35,18 @@ User = Annotated[CurrentUser, Depends(require_student)]  # 강사·관리자는 
     summary="강의 목록 조회",
     description=(
         "수강 신청을 받는 강의(ACTIVE)를 강의 ID 순으로 반환. 강의마다 단원·섹션 수와 로그인한 수강생의 수강 신청 여부 포함. "
-        "ACTIVE가 아닌 강의는 수강 중이어도 포함하지 않으며 내 수강 목록에서 조회."
+        "ACTIVE가 아닌 강의는 수강 중이어도 포함하지 않으며 내 수강 목록에서 조회. "
+        "keyword를 주면 강의 이름 또는 코드에 검색어가 포함된 강의만 반환(대소문자 구분 없음, 앞뒤 공백 무시)."
     ),
 )
-def list_courses(db: Db, user: User) -> CourseListOut:
-    return service.list_courses(db, user.id)
+def list_courses(
+    db: Db,
+    user: User,
+    keyword: Annotated[
+        str | None, Query(max_length=100, description="검색어. 강의 이름·코드 부분 일치. 생략하면 전체")
+    ] = None,
+) -> CourseListOut:
+    return service.list_courses(db, user.id, keyword)
 
 
 @router.post(

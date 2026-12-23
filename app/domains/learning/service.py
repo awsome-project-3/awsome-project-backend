@@ -131,7 +131,9 @@ def enroll(db: Session, user_id: int, course_id: int) -> EnrollmentOut:
     return _enrollment_out(row)
 
 
-def list_courses(db: Session, user_id: int) -> CourseListOut:
+def list_courses(db: Session, user_id: int, keyword: str | None = None) -> CourseListOut:
+    # 앞뒤 공백만 있는 검색어는 검색하지 않음
+    keyword = keyword.strip() if keyword else None
     return CourseListOut(
         items=[
             CourseOut(
@@ -142,7 +144,7 @@ def list_courses(db: Session, user_id: int) -> CourseListOut:
                 total_sections=row.total_sections,
                 enrolled=row.enrolled,
             )
-            for row in repository.list_active_courses(db, user_id)
+            for row in repository.list_active_courses(db, user_id, keyword or None)
         ]
     )
 

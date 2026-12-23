@@ -6,7 +6,7 @@
 
 | 메서드 | 경로 | 용도 | 권한 |
 | --- | --- | --- | --- |
-| `GET` | `/api/courses` | 수강 신청을 받는 강의 목록(`CourseListOut`). 강의마다 단원·섹션 수와 수강 신청 여부(`enrolled`) | 학생 |
+| `GET` | `/api/courses` | 수강 신청을 받는 강의 목록(`CourseListOut`). 강의마다 단원·섹션 수와 수강 신청 여부(`enrolled`). `keyword`(최대 100자)를 주면 강의 이름·코드 부분 일치(대소문자 무시, 앞뒤 공백 무시, `%`·`_`는 글자 그대로) | 학생 |
 | `POST` | `/api/courses/{course_id}/enrollment` | 수강 신청. 201과 수강 정보(`EnrollmentOut`) 반환 | 학생 |
 | `GET` | `/api/enrollments/me` | 로그인한 수강생이 신청한 강의 목록(`MyEnrollmentsOut`) | 학생 |
 | `GET` | `/api/courses/{course_id}/progress` | 로그인한 수강생의 강의별 진도 조회 | 학생, 수강 등록 필수 |
@@ -94,6 +94,49 @@
 | `ck_enrollments_completed_at` | `COMPLETED`일 때만 `completed_at` 값 있음 |
 
 마이그레이션은 이미 강의의 모든 섹션을 완료한 수강을 마지막 섹션 완료 시각으로 `COMPLETED` 처리한다.
+
+## 강의 목록 검색
+
+`GET /api/courses?keyword=`는 강의 이름·코드를 `ILIKE '%검색어%'`(대소문자 무시, `%`·`_`·`\` 이스케이프)로 찾는다.
+
+| 항목 | 결정 |
+| --- | --- |
+| 인덱스 | `pg_trgm` 확장의 GIN 인덱스 `ix_courses_title_trgm`, `ix_courses_code_trgm`(`gin_trgm_ops`). 마이그레이션 `0006_course_search_trgm` |
+| 쿼리 | 그대로 `ILIKE`. PostgreSQL이 trigram 인덱스로 처리한다(`Bitmap Index Scan` 확인). 강의 수가 적으면 플래너는 전체 스캔을 고른다 |
+| 한글 | DB 로케일 `en_US.utf8`에서 한글도 trigram으로 쪼개진다 |
+| 짧은 검색어 | 2글자 이하는 trigram이 없어 인덱스 효과가 작다. 결과는 같다 |
+| 전문 검색(`tsvector`) | 쓰지 않음. 기본 설정에 한국어 형태소 분석기가 없어 `iam으로`처럼 조사가 붙은 채 쪼개지고, 부분 일치가 안 된다 |
+
+### 스키마 변경 (ERD 대비)
+
+마이그레이션은 저장소에 없으므로 아래 SQL을 각 환경 DB에 적용한다. 여러 번 실행해도 같다. 인덱스가 없어도 검색 결과는 같고 속도만 다르다.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS ix_courses_title_trgm ON courses USING gin (title gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS ix_courses_code_trgm ON courses USING gin (code gin_trgm_ops);
+```
+
+되돌릴 때:
+
+```sql
+DROP INDEX IF EXISTS ix_courses_code_trgm;
+DROP INDEX IF EXISTS ix_courses_title_trgm;
+```
+
+`CREATE EXTENSION`은 DB 소유자나 슈퍼유저 권한이 필요하다(RDS는 `rds_superuser`). 권한이 없으면 DB 담당에게 요청한다.
+
+## 예시 강의 seed
+
+강의 목록·검색 확인용으로 강의 7개와 목차(`AWS-CLF`, `AWS-DVA`, `AWS-SOA`, `AWS-SAP`, `AWS-BASIC`, `AWS-NET`, `AWS-SEC`)를 넣는다. 로컬·개발 DB 전용이다.
+
+```bash
+python -m app.domains.learning.course_seed [--instructor-email 강사이메일]
+```
+
+- 강의(`courses`)와 단원(`chapters`)·섹션(`sections`) 제목을 넣는다. 섹션 본문은 없어서 학습 화면에서는 '준비 중'으로 보인다.
+- `ACTIVE`로 넣는다. 강의 코드가 이미 있으면 강의는 건너뛰고, 단원이 하나도 없는 강의에만 목차를 넣는다. 여러 번 실행해도 같다.
+- 담당 강사를 생략하면 강사(`INSTRUCTOR`) 중 ID가 가장 작은 사용자다.
 
 ## 후속 범위
 

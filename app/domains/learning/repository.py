@@ -130,8 +130,17 @@ class CourseRow:
     enrolled: bool
 
 
-def list_active_courses(db: Session, user_id: int) -> list[CourseRow]:
-    """수강 신청을 받는 강의(ACTIVE)와 단원·섹션 수, 학생의 수강 여부. 강의 ID 순."""
+def _contains_pattern(keyword: str) -> str:
+    """ILIKE 부분 일치 패턴. 사용자가 입력한 %, _, \\는 글자 그대로 찾도록 이스케이프."""
+    escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def list_active_courses(db: Session, user_id: int, keyword: str | None = None) -> list[CourseRow]:
+    """수강 신청을 받는 강의(ACTIVE)와 단원·섹션 수, 학생의 수강 여부. 강의 ID 순.
+
+    keyword가 있으면 강의 이름 또는 코드에 포함된 강의만(대소문자 구분 없음).
+    """
     total_chapters = (
         select(func.count()).select_from(chapters_t).where(chapters_t.c.course_id == courses_t.c.id).scalar_subquery()
     )
@@ -148,6 +157,11 @@ def list_active_courses(db: Session, user_id: int) -> list[CourseRow]:
         .where(courses_t.c.status == COURSE_ACTIVE)
         .order_by(courses_t.c.id)
     )
+    if keyword:
+        pattern = _contains_pattern(keyword)
+        stmt = stmt.where(
+            courses_t.c.title.ilike(pattern, escape="\\") | courses_t.c.code.ilike(pattern, escape="\\")
+        )
     return [CourseRow(*row) for row in db.execute(stmt).all()]
 
 
