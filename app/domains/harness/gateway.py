@@ -8,6 +8,7 @@ from app.domains.harness import guardrails, llm, repository
 from app.domains.harness.models import HarnessEvent, HarnessRule
 
 EXAM_SCOPE = "EXAM-SCOPE"
+SYSTEM_LEAK = "SYSTEM-LEAK"
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,15 @@ async def guarded_completion(
     completion = await llm.complete(setting, messages, max_tokens, context.request_id)
     if _applies(token_rule, context) and completion.truncated:
         return _block(db, token_rule, context)
+
+    # 원문을 옮겨 쓴 답변은 검사 모델의 판단과 관계없이 차단. 기본 규칙을 다시 등록하지 않은 DB에는 없을 수 있음
+    leak_rule = rules.get(SYSTEM_LEAK)
+    if leak_rule and _applies(leak_rule, context) and any(
+        guardrails.copies_instructions(message["content"], completion.content)
+        for message in messages
+        if message["role"] == "system"
+    ):
+        return _block(db, leak_rule, context)
 
     violated = await _check_answer(db, rules, question, completion.content, context)
     if violated:

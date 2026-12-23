@@ -15,6 +15,7 @@ def test_registers_every_rule_the_gateway_uses(db):
         "EXAM-ANSWER",
         "EXAM-SCOPE",
         "ATTACK-CONTENT",
+        "SYSTEM-LEAK",
         "TOKEN-LIMIT",
         "DAILY-LIMIT",
     ]
