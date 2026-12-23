@@ -1,0 +1,84 @@
+# 이미지와 CI/CD 설계
+
+API와 RAG Lambda를 이미지로 만들어 AWS에 올리는 과정의 구성과 결정 기록. AWS 리소스와 클러스터 배포는 인프라 저장소에서 관리.
+
+## 범위
+
+| 저장소 | 담당 |
+| --- | --- |
+| 백엔드 (이 저장소) | 이미지 정의, PR 검사, ECR 업로드, DB 마이그레이션 파일 |
+| 인프라 | ECR, 배포 역할, 비밀값·환경 변수 주입, Argo CD 배포, 마이그레이션 실행 |
+
+```mermaid
+flowchart LR
+  PR["PR"] --> CI["CI<br/>테스트 · 마이그레이션 · 이미지 빌드"]
+  CI --> M["develop 병합"]
+  M --> D["Deploy<br/>이미지 2종 빌드"]
+  D --> ECR["ECR<br/>태그: 커밋 해시"]
+  ECR --> INFRA["인프라 저장소<br/>Argo CD 배포"]
+```
+
+## 파일
+
+| 파일 | 역할 |
+| --- | --- |
+| `Dockerfile` | API 이미지. 포트 8000, 관리자 권한 없는 사용자. 마이그레이션도 같은 이미지로 실행 |
+| `Dockerfile.lambda` | RAG Lambda 이미지. 핸들러 `app.domains.rag.lambda_handler.handler` |
+| `.dockerignore` | 필요한 폴더만 포함. `.env`, 테스트, 로컬 자료 제외 |
+| `constraints.txt` | 라이브러리 버전 고정 |
+| `alembic.ini`, `migrations/` | DB 구조 변경 이력 |
+| `app/core/origin.py` | CloudFront 비밀 헤더 검증 |
+| `.github/workflows/ci.yml` | PR 검사 |
+| `.github/workflows/deploy.yml` | `develop` 병합 시 ECR 업로드 |
+
+## CI/CD
+
+| 워크플로 | 실행 시점 | 작업 | AWS 권한 |
+| --- | --- | --- | --- |
+| CI `verify` | `develop`·`main` 대상 PR | 전체 테스트(RAG는 전용 DB), 빈 DB에 마이그레이션 적용 | 없음 |
+| CI `image` | `develop`·`main` 대상 PR | 이미지 2종 빌드, API `/health` 응답과 Lambda 핸들러 로드 확인 | 없음 |
+| Deploy `image` | `develop` push, 수동 실행 | 이미지 2종 빌드 후 ECR 업로드 | 배포 역할 |
+
+### GitHub 설정
+
+| 항목 | 값 |
+| --- | --- |
+| Secrets | `AWS_DEPLOY_ROLE_ARN`. 계정 ID가 들어 있어 Variables 사용 금지 |
+| `develop` 룰셋 | `verify`, `image` 통과 필수 |
+
+## 결정 사항
+
+| 결정 | 이유 |
+| --- | --- |
+| AWS Access Key 대신 GitHub OIDC 역할 사용 | 장기 키를 저장하지 않음. 역할은 `develop` 브랜치에서만 사용 가능 |
+| 이미지 태그는 커밋 해시 | 배포된 코드를 바로 확인. ECR에서 태그 덮어쓰기를 금지해 `latest` 사용 불가 |
+| 빌드를 마친 뒤 AWS 권한 획득 | 외부 패키지 설치 과정에 권한이 노출되지 않음 |
+| `requirements.txt`는 유지, 버전은 `constraints.txt`에서 고정 | 로컬 설치 방법을 바꾸지 않고 운영 버전만 고정 |
+| Lambda 이미지는 `--provenance=false`로 빌드 | 부가 정보가 붙은 이미지는 Lambda에서 사용 불가 |
+| `/health`는 DB를 확인하지 않음 | DB 장애 때 파드가 반복 재시작되는 상황 방지 |
+
+### CloudFront 비밀 헤더
+
+운영에서는 CloudFront → 로드밸런서 구간이 HTTP라서 `request.url.scheme`이 `http`로 보이고, 운영 모드 로그인이 거부됨. CloudFront만 아는 값을 `X-Origin-Verify` 헤더로 받아 일치할 때만 HTTPS 접속으로 인정
+
+| 상황 | 동작 |
+| --- | --- |
+| `ORIGIN_VERIFY_SECRET` 비어 있음 (로컬) | 검증하지 않음 |
+| 헤더 일치 | HTTPS로 인정, 접속자 IP는 `X-Forwarded-For` 끝에서 두 번째 값 사용 |
+| 헤더 불일치·누락 | 403 `ORIGIN_FORBIDDEN` |
+| `/health` | 검증 제외 |
+
+## 작업 방법
+
+| 작업 | 방법 |
+| --- | --- |
+| 라이브러리 추가 | `requirements.txt`에 이름 추가, `constraints.txt`에 확인한 버전 추가 |
+| 운영과 같은 버전 설치 | `pip install -r requirements-dev.txt -c constraints.txt` |
+| DB 구조 변경 | `alembic revision -m "설명"`으로 파일 생성 후 PR에 포함. 적용은 배포 시 자동 실행 |
+| 컬럼 삭제·이름 변경 | 새 컬럼 추가 → 코드 전환 → 다음 배포에서 기존 컬럼 삭제 |
+
+## 남은 작업
+
+- [ ] `develop` 룰셋에 `verify`, `image` 통과 필수 추가
+- [ ] ECR 업로드 후 인프라 저장소 이미지 태그 갱신 자동화 (방식 협의 필요)
+- [ ] Lambda 생성 후 `update-function-code` 단계 추가

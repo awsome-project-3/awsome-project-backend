@@ -1,0 +1,9 @@
+# RAG Lambda 이미지. S3 raw/ 업로드 이벤트로 실행
+FROM public.ecr.aws/lambda/python:3.14
+
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
+
+COPY app ./app
+
+CMD ["app.domains.rag.lambda_handler.handler"]
