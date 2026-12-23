@@ -83,6 +83,8 @@ class FakeModel:
 def model(monkeypatch) -> FakeModel:
     fake = FakeModel()
     monkeypatch.setattr(litellm, "acompletion", fake.acompletion)
+    # 가짜 호출이 개발용 DB의 비용 기록에 더해지지 않도록 연결 차단
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     return fake
 
 

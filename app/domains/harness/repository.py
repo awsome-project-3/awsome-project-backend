@@ -2,13 +2,16 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
 
 from sqlalchemy import ColumnElement, Row, column, func, or_, select, table
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.domains.harness.models import (
     BlockReport,
+    CostDaily,
     GuardrailDecision,
     HarnessConfigVersion,
     HarnessEvent,
@@ -91,6 +94,28 @@ def get_config_version_id(db: Session) -> int:
 
 def get_model_setting(db: Session, feature: str) -> ModelSetting:
     return db.scalars(select(ModelSetting).where(ModelSetting.feature == feature)).one()
+
+
+def add_llm_usage(db: Session, stat_date: date, feature: str, model: str, cost: Decimal) -> None:
+    """그날의 호출 횟수와 비용에 한 건 추가. 동시에 호출해도 모두 더해지도록 DB에서 계산."""
+    row = insert(CostDaily).values(
+        stat_date=stat_date,
+        feature=feature,
+        model=model,
+        request_count=1,
+        cost_usd=cost,
+        aggregated_at=func.now(),
+    )
+    db.execute(
+        row.on_conflict_do_update(
+            index_elements=["stat_date", "feature", "model"],
+            set_={
+                "request_count": CostDaily.request_count + 1,
+                "cost_usd": CostDaily.cost_usd + row.excluded.cost_usd,
+                "aggregated_at": func.now(),
+            },
+        )
+    )
 
 
 def get_latest_version_no(db: Session) -> int:

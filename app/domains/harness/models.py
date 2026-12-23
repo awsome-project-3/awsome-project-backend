@@ -3,7 +3,7 @@
 다른 도메인 테이블(users, tutor_messages 등)의 외래 키는 해당 모델 추가 후 연결.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -82,6 +82,21 @@ class ModelSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class CostDaily(Base):
+    """날짜(서울 기준)·기능·모델별 AI 호출 횟수와 비용. 호출할 때마다 더함."""
+
+    __tablename__ = "cost_daily"
+
+    stat_date: Mapped[date] = mapped_column(primary_key=True)
+    feature: Mapped[str] = mapped_column(String(30), primary_key=True)
+    model: Mapped[str] = mapped_column(String(100), primary_key=True)
+    request_count: Mapped[int]
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    # 아직 집계하지 않음
+    p95_latency_ms: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    aggregated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class HarnessEvent(Base):
