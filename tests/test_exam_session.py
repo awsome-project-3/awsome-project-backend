@@ -129,14 +129,16 @@ def test_submit_grades_scored_questions_and_closes_session(client, db, answer_st
     assert body["pass_score"] == 72
 
     rows = db.execute(
-        text("SELECT question_id, option_ids, is_correct FROM exam_answers WHERE session_id = :i ORDER BY 1"),
+        text("SELECT question_id, option_id FROM exam_answers WHERE session_id = :i ORDER BY 1, 2"),
         {"i": session_id},
     ).all()
     assert [tuple(r) for r in rows] == [
-        (question_id(1), [option_id(1, "A")], True),
-        (question_id(2), [option_id(2, "A")], False),
-        (question_id(3), [option_id(3, "A"), option_id(3, "C")], True),
-        (question_id(4), [option_id(4, "D")], True),
+        # 선택지마다 1행. 복수 선택 문항은 고른 수만큼 행이 생긴다
+        (question_id(1), option_id(1, "A")),
+        (question_id(2), option_id(2, "A")),
+        (question_id(3), option_id(3, "A")),
+        (question_id(3), option_id(3, "C")),
+        (question_id(4), option_id(4, "D")),
     ]
     session = db.execute(
         text("SELECT status, score, correct_count, ended_at IS NOT NULL FROM exam_sessions WHERE id = :i"),
@@ -156,14 +158,12 @@ def test_partial_multi_select_and_unanswered_are_wrong(client, db, session_id) -
 
     assert (body["correct_count"], body["score"]) == (0, 0)
     rows = db.execute(
-        text("SELECT question_id, option_ids, is_correct FROM exam_answers WHERE session_id = :i ORDER BY 1"),
+        text("SELECT question_id, option_id FROM exam_answers WHERE session_id = :i ORDER BY 1, 2"),
         {"i": session_id},
     ).all()
     assert [tuple(r) for r in rows] == [
-        (question_id(1), None, False),
-        (question_id(2), None, False),
-        (question_id(3), [option_id(3, "A")], False),
-        (question_id(4), None, False),
+        # 미응답 문항은 행을 남기지 않는다
+        (question_id(3), option_id(3, "A")),
     ]
 
 
@@ -190,7 +190,10 @@ def test_result_shows_answers_after_close_only(client, session_id) -> None:
     assert q3["is_correct"] is True
     assert q3["selected_option_ids"] == [option_id(3, "A"), option_id(3, "C")]
     assert [o["label"] for o in q3["options"] if o["is_correct"]] == ["A", "C"]
-    assert q3["explanation"] == "해설 3"
+    # 해설은 선택지 단위. 정답 선택지에만 있다
+    assert {o["label"]: o["explanation"] for o in q3["options"]} == {
+        "A": "해설 3-A", "B": None, "C": "해설 3-C", "D": None, "E": None
+    }
     assert body["questions"][3]["is_scored"] is False
 
 
@@ -267,8 +270,9 @@ def test_score_and_pass_rule(correct, scored, score, passed) -> None:
 
 
 def test_expired_session_closed_is_not_double_graded(client, db, session_id) -> None:
+    answer(client, session_id, 3, "AC")
     expire(db, session_id)
     client.get(f"/api/exam-sessions/{session_id}")
     client.post(f"/api/exam-sessions/{session_id}/submit")
     count = db.execute(text("SELECT count(*) FROM exam_answers WHERE session_id = :i"), {"i": session_id})
-    assert count.scalar_one() == 4
+    assert count.scalar_one() == 2

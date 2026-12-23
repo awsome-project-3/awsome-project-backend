@@ -40,11 +40,11 @@ DDL = (
     ),
     (
         "CREATE TABLE exam_questions (id BIGINT PRIMARY KEY, exam_id BIGINT NOT NULL, question_no INT NOT NULL,"
-        " stem TEXT NOT NULL, explanation TEXT NULL, is_scored BOOLEAN NOT NULL DEFAULT TRUE)"
+        " stem TEXT NOT NULL, is_scored BOOLEAN NOT NULL)"
     ),
     (
         "CREATE TABLE exam_options (id BIGINT PRIMARY KEY, question_id BIGINT NOT NULL, label CHAR(1) NOT NULL,"
-        " body TEXT NOT NULL, is_correct BOOLEAN NOT NULL DEFAULT FALSE)"
+        " body TEXT NOT NULL, is_correct BOOLEAN NOT NULL DEFAULT FALSE, explanation TEXT NULL)"
     ),
     (
         "CREATE TABLE exam_sessions (id VARCHAR(36) PRIMARY KEY, exam_id BIGINT NOT NULL, user_id BIGINT NOT NULL,"
@@ -57,8 +57,8 @@ DDL = (
     ),
     (
         "CREATE TABLE exam_answers (session_id VARCHAR(36) NOT NULL, question_id BIGINT NOT NULL,"
-        " option_ids BIGINT[] NULL, is_correct BOOLEAN NULL, submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
-        " PRIMARY KEY (session_id, question_id))"
+        " option_id BIGINT NOT NULL REFERENCES exam_options (id),"
+        " submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (session_id, question_id, option_id))"
     ),
     "CREATE TABLE vision_model_versions (id BIGINT PRIMARY KEY, name VARCHAR(100) NOT NULL)",
     (
@@ -107,15 +107,14 @@ def create_exam_tables(db: Session) -> None:
     )
     for no, q in QUESTIONS.items():
         db.execute(
-            text("INSERT INTO exam_questions VALUES (:id, :exam, :no, :stem, :exp, :scored)"),
-            {"id": question_id(no), "exam": EXAM, "no": no, "stem": f"문항 {no}", "exp": f"해설 {no}",
-             "scored": q["scored"]},
+            text("INSERT INTO exam_questions VALUES (:id, :exam, :no, :stem, :scored)"),
+            {"id": question_id(no), "exam": EXAM, "no": no, "stem": f"문항 {no}", "scored": q["scored"]},
         )
         for label in q["labels"]:
             db.execute(
-                text("INSERT INTO exam_options VALUES (:id, :q, :label, :body, :correct)"),
+                text("INSERT INTO exam_options VALUES (:id, :q, :label, :body, :correct, :exp)"),
                 {"id": option_id(no, label), "q": question_id(no), "label": label, "body": f"{no}-{label}",
-                 "correct": label in q["correct"]},
+                 "correct": label in q["correct"], "exp": f"해설 {no}-{label}" if label in q["correct"] else None},
             )
     db.execute(text(f"INSERT INTO vision_model_versions VALUES ({MODEL_ID}, '{MODEL}')"))
     db.commit()

@@ -27,11 +27,16 @@ exam_questions_t = table(
     column("exam_id"),
     column("question_no"),
     column("stem"),
-    column("explanation"),
     column("is_scored"),
 )
 exam_options_t = table(
-    "exam_options", column("id"), column("question_id"), column("label"), column("body"), column("is_correct")
+    "exam_options",
+    column("id"),
+    column("question_id"),
+    column("label"),
+    column("body"),
+    column("is_correct"),
+    column("explanation"),
 )
 exam_sessions_t = table(
     "exam_sessions",
@@ -49,8 +54,7 @@ exam_answers_t = table(
     "exam_answers",
     column("session_id"),
     column("question_id"),
-    column("option_ids"),
-    column("is_correct"),
+    column("option_id"),
     column("submitted_at"),
 )
 vision_model_versions_t = table("vision_model_versions", column("id"), column("name"))
@@ -98,6 +102,7 @@ class Option:
     label: str
     body: str
     is_correct: bool
+    explanation: str | None
 
 
 @dataclass(frozen=True)
@@ -105,7 +110,6 @@ class Question:
     id: int
     question_no: int
     stem: str
-    explanation: str | None
     is_scored: bool
     options: list[Option]
 
@@ -127,8 +131,7 @@ class ExamListRow:
 @dataclass(frozen=True)
 class StoredAnswer:
     question_id: int
-    option_ids: list[int] | None
-    is_correct: bool | None
+    option_ids: list[int]
 
 
 def has_in_progress_session(session: Session, user_id: int, now: datetime) -> bool:
@@ -280,12 +283,12 @@ def list_questions(db: Session, exam_id: int) -> list[Question]:
     """문항 번호 순, 선택지는 라벨 순."""
     q, o = exam_questions_t.c, exam_options_t.c
     question_rows = db.execute(
-        select(q.id, q.question_no, q.stem, q.explanation, q.is_scored)
+        select(q.id, q.question_no, q.stem, q.is_scored)
         .where(q.exam_id == exam_id)
         .order_by(q.question_no)
     ).all()
     option_rows = db.execute(
-        select(o.question_id, o.id, o.label, o.body, o.is_correct)
+        select(o.question_id, o.id, o.label, o.body, o.is_correct, o.explanation)
         .join(exam_questions_t, q.id == o.question_id)
         .where(q.exam_id == exam_id)
         .order_by(o.question_id, o.label)
@@ -294,7 +297,7 @@ def list_questions(db: Session, exam_id: int) -> list[Question]:
     for question_id, *rest in option_rows:
         options.setdefault(question_id, []).append(Option(*rest))
     return [
-        Question(row.id, row.question_no, row.stem, row.explanation, row.is_scored, options.get(row.id, []))
+        Question(row.id, row.question_no, row.stem, row.is_scored, options.get(row.id, []))
         for row in question_rows
     ]
 
@@ -310,21 +313,19 @@ def close_session(db: Session, session_id: str, status: str, ended_at: datetime)
 
 
 def add_answers(db: Session, session_id: str, answers: list[StoredAnswer], submitted_at: datetime) -> None:
-    if not answers:
-        return
-    db.execute(
-        insert(exam_answers_t),
-        [
-            {
-                "session_id": session_id,
-                "question_id": a.question_id,
-                "option_ids": a.option_ids,
-                "is_correct": a.is_correct,
-                "submitted_at": submitted_at,
-            }
-            for a in answers
-        ],
-    )
+    """고른 선택지마다 1행. 미응답 문항은 행을 남기지 않는다. 정답 여부는 저장하지 않고 조회 때 exam_options로 계산한다."""
+    rows = [
+        {
+            "session_id": session_id,
+            "question_id": a.question_id,
+            "option_id": option_id,
+            "submitted_at": submitted_at,
+        }
+        for a in answers
+        for option_id in a.option_ids
+    ]
+    if rows:
+        db.execute(insert(exam_answers_t), rows)
 
 
 def set_score(db: Session, session_id: str, score: int, correct_count: int) -> None:
@@ -341,6 +342,14 @@ def remove_live_status(db: Session, session_id: str) -> None:
 
 
 def list_answers(db: Session, session_id: str) -> dict[int, StoredAnswer]:
+    """선택지별 행을 문항별로 묶는다. 행이 없는 문항은 미응답이다."""
     a = exam_answers_t.c
-    rows = db.execute(select(a.question_id, a.option_ids, a.is_correct).where(a.session_id == session_id)).all()
-    return {row.question_id: StoredAnswer(row.question_id, row.option_ids, row.is_correct) for row in rows}
+    rows = db.execute(
+        select(a.question_id, a.option_id)
+        .where(a.session_id == session_id)
+        .order_by(a.question_id, a.option_id)
+    ).all()
+    grouped: dict[int, StoredAnswer] = {}
+    for row in rows:
+        grouped.setdefault(row.question_id, StoredAnswer(row.question_id, [])).option_ids.append(row.option_id)
+    return grouped

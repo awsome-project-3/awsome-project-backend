@@ -101,6 +101,6 @@ def get_board(db: Db) -> YoloBoardOut:
 def list_events(
     db: Db,
     session_id: Annotated[str | None, Query(description="응시 세션 ID", max_length=36)] = None,
-    limit: Annotated[int, Query(ge=1, le=200, description="최대 개수")] = 50,
+    limit: Annotated[int, Query(ge=1, le=1000, description="최대 개수(관제 화면 기본 50, 더보기 팝업 1000)")] = 50,
 ) -> YoloEventListOut:
     return service.list_events(db, session_id, limit)

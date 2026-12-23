@@ -373,3 +373,9 @@ def test_camera_error_report_shows_camera_error(client, login, session_id) -> No
     heartbeat(client, session_id, seat_state="UNKNOWN", health="CAMERA_ERROR")
     item = board(client, login)["courses"][0]["sessions"][0]
     assert (item["display_state"], item["health"]) == ("CAMERA_ERROR", "CAMERA_ERROR")
+
+
+def test_events_limit_allows_up_to_1000(client, login) -> None:
+    login(ADMIN, "ADMIN")
+    assert client.get("/api/admin/yolo/events", params={"limit": 1000}).status_code == 200
+    assert client.get("/api/admin/yolo/events", params={"limit": 1001}).status_code == 422

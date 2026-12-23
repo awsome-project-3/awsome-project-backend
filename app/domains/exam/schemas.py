@@ -124,6 +124,7 @@ class ExamResultSummaryOut(BaseModel):
 
 class ResultOptionOut(ExamOptionOut):
     is_correct: bool = Field(description="정답 선택지 여부")
+    explanation: str | None = Field(description="선택지 해설. 해설이 없는 선택지는 null")
 
 
 class ResultQuestionOut(BaseModel):
@@ -134,7 +135,6 @@ class ResultQuestionOut(BaseModel):
     options: list[ResultOptionOut] = Field(description="선택지와 정답 여부")
     selected_option_ids: list[int] = Field(description="고른 선택지. 미응답이면 빈 목록")
     is_correct: bool = Field(description="정답 여부. 고른 답이 정답 집합과 정확히 같을 때만 정답")
-    explanation: str | None = Field(description="해설")
 
 
 class ExamResultOut(ExamResultSummaryOut):

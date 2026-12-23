@@ -44,10 +44,16 @@ questions_t = table(
     column("chapter_id"),
     column("question_no"),
     column("stem"),
-    column("explanation"),
     column("is_scored"),
 )
-options_t = table("exam_options", column("question_id"), column("label"), column("body"), column("is_correct"))
+options_t = table(
+    "exam_options",
+    column("question_id"),
+    column("label"),
+    column("body"),
+    column("is_correct"),
+    column("explanation"),
+)
 models_t = table(
     "vision_model_versions",
     column("id"),
@@ -99,7 +105,6 @@ def seed_exam(db: Session, path: Path, publish: bool) -> str:
                 chapter_id=chapters[q["chapter"]],
                 question_no=q["question_no"],
                 stem=q["stem"],
-                explanation=q.get("explanation"),
                 is_scored=q["scored"],
             )
             .returning(questions_t.c.id)
@@ -107,7 +112,14 @@ def seed_exam(db: Session, path: Path, publish: bool) -> str:
         db.execute(
             insert(options_t),
             [
-                {"question_id": question_id, "label": o["label"], "body": o["body"], "is_correct": o["is_correct"]}
+                {
+                    "question_id": question_id,
+                    "label": o["label"],
+                    "body": o["body"],
+                    "is_correct": o["is_correct"],
+                    # 시험 데이터의 해설은 문항 단위라 정답 선택지에만 넣는다
+                    "explanation": o.get("explanation") or (q.get("explanation") if o["is_correct"] else None),
+                }
                 for o in q["options"]
             ],
         )

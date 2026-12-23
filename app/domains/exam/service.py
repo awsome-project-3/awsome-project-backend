@@ -116,16 +116,20 @@ def _passed(correct_count: int, scored_count: int) -> bool:
 def _grade(
     questions: list[repo.Question], answers: dict[int, list[int]]
 ) -> tuple[list[repo.StoredAnswer], int]:
-    """복수 선택은 고른 답이 정답 집합과 정확히 같을 때만 정답. 미응답은 오답(option_ids NULL)."""
+    """복수 선택은 고른 답이 정답 집합과 정확히 같을 때만 정답. 미응답은 오답(exam_answers 행 없음)."""
     graded: list[repo.StoredAnswer] = []
     correct_count = 0
     for question in questions:
         chosen = sorted(answers.get(question.id, []))
-        is_correct = bool(chosen) and set(chosen) == question.correct_option_ids
-        graded.append(repo.StoredAnswer(question.id, chosen or None, is_correct))
-        if is_correct and question.is_scored:
+        if chosen:
+            graded.append(repo.StoredAnswer(question.id, chosen))
+        if _is_correct(question, chosen) and question.is_scored:
             correct_count += 1
     return graded, correct_count
+
+
+def _is_correct(question: repo.Question, chosen: list[int]) -> bool:
+    return bool(chosen) and set(chosen) == question.correct_option_ids
 
 
 def _finalize(
@@ -346,6 +350,7 @@ def get_result(db: Session, store: AnswerStore, user_id: int, session_id: str) -
     result_questions = []
     for q in questions:
         answer = answers.get(q.id)
+        selected = answer.option_ids if answer else []
         result_questions.append(
             ResultQuestionOut(
                 question_id=q.id,
@@ -353,12 +358,13 @@ def get_result(db: Session, store: AnswerStore, user_id: int, session_id: str) -
                 stem=q.stem,
                 is_scored=q.is_scored,
                 options=[
-                    ResultOptionOut(option_id=o.id, label=o.label, body=o.body, is_correct=o.is_correct)
+                    ResultOptionOut(
+                        option_id=o.id, label=o.label, body=o.body, is_correct=o.is_correct, explanation=o.explanation
+                    )
                     for o in q.options
                 ],
-                selected_option_ids=list(answer.option_ids or []) if answer else [],
-                is_correct=bool(answer and answer.is_correct),
-                explanation=q.explanation,
+                selected_option_ids=selected,
+                is_correct=_is_correct(q, selected),
             )
         )
     return ExamResultOut(**summary.model_dump(), exam_title=exam.title, questions=result_questions)

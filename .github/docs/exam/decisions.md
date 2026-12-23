@@ -1,7 +1,7 @@
 # 모의시험·비전 관제 설계
 
 담당: 김규연. 
-이 문서는 모의시험·비전 관제 구현과 다른 도메인 연동 계약이다. 테이블은 ERD의 모의시험 5개와 비전 5개 테이블을 쓰고, 모의시험 테이블 2곳을 바꿨다(1.0.2, 1.0.3, 1.5절).
+이 문서는 모의시험·비전 관제 구현과 다른 도메인 연동 계약이다. 테이블은 ERD의 모의시험 5개와 비전 5개 테이블을 쓰고, 모의시험 테이블 3곳을 바꿨다(1.0.2, 1.0.3, 1.0.4, 1.5절).
 
 ## 1. 모의시험
 
@@ -56,7 +56,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 - RAG에 적재하지 않는다. 적재하면 튜터 검색이 정답과 해설을 근거로 꺼낼 수 있다. `build-content`는 `chapter-*/*.md`만 읽으므로 이 폴더는 적재 대상이 아니다.
 - 구성: AWS 공식 샘플 문항 10개(`origin = AWS_SAMPLE`, 지문·선택지·해설 원문 그대로) + 공식 문서 기반 생성 문항 55개(`origin = GENERATED`).
 - 문항마다 `chapter`(도메인 번호 = 단원 번호), `task`(섹션), `type`(`SINGLE`/`MULTI`), `scored`(채점 여부), `sources`(근거 문서 URL, RAG manifest key)를 둔다. `chapter`는 `exam_questions.chapter_id`로 적재한다.
-- 채점 여부는 `exam_questions.is_scored BOOLEAN NOT NULL DEFAULT TRUE`에 둔다(ERD 변경, 1.5절). 이 값은 응시 중 API 응답에 넣지 않고 결과 조회에서만 보여 준다.
+- 채점 여부는 `exam_questions.is_scored BOOLEAN NOT NULL`에 둔다(ERD 변경, 1.5절). 기본값은 없으므로 문항을 넣을 때 값을 직접 지정한다. 이 값은 응시 중 API 응답에 넣지 않고 결과 조회에서만 보여 준다.
 - 적재: `python -m app.domains.exam.seed exam --publish`(검수 전이면 `--publish` 없이 DRAFT로). 같은 강의에 같은 제목의 시험이 있으면 건너뛴다.
 - 문항 순서는 도메인이 섞이도록 고정 시드로 섞어 `question_no`를 매겼다.
 - 생성 문항은 사람이 정답과 근거 URL을 검수한 뒤 `exams.status`를 `DRAFT`에서 바꾼다.
@@ -64,11 +64,18 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 ### 1.0.3 복수 선택 답안 저장
 
 - `exam_options.is_correct`는 문항당 여러 개가 참일 수 있으므로 복수 정답을 그대로 표현한다.
-- `exam_answers.option_id BIGINT`를 `option_ids BIGINT[]`로 바꿨다(ERD 변경, 1.5절). 문항당 1행과 PK `(session_id, question_id)`는 그대로다. 미응답은 `NULL`이다.
-- 배열 원소에는 FK를 걸 수 없어 `exam_options` FK를 뺐다. 선택지가 문항에 속하는지는 답안 저장 API가 검사한다.
-- PK에 `option_id`를 넣는 안은 미응답(`option_id NULL`)을 PK로 표현할 수 없어 택하지 않았다.
+- `exam_answers`는 고른 선택지마다 1행이다. PK를 `(session_id, question_id)`에서 `(session_id, question_id, option_id)`로 바꾸고 `option_id`를 `NOT NULL`로 했다(ERD 변경, 1.5절). `option_id` 컬럼과 `exam_options` FK는 그대로다.
+- 미응답 문항은 행을 남기지 않는다. 결과 조회는 시험 문항 목록을 기준으로 행이 없는 문항을 미응답·오답으로 보여 준다.
+- 정답 여부는 저장하지 않는다(`exam_answers.is_correct` 삭제). 결과 조회 때 고른 선택지 집합과 `exam_options.is_correct`로 계산한다. 정답 수와 점수는 채점 시 `exam_sessions.correct_count`, `score`에 저장한다.
+- `option_ids BIGINT[]` 배열 컬럼으로 문항당 1행을 유지하는 안은 배열 원소에 FK를 걸 수 없어 택하지 않았다. 지금 안은 선택지 FK로 DB가 무결성을 보장한다. 선택지가 그 문항에 속하는지는 답안 저장 API가 검사한다.
 - Redis 값도 선택지 ID 목록(JSON 배열)이다.
 - 골라야 하는 수(`select_count`)는 문항의 정답 선택지 수다. 지문의 "(2개 선택)"과 같은 정보라 응시 중에 내려 준다. 그보다 많이 고르면 `422 EXAM_INVALID_ANSWER`다.
+
+### 1.0.4 해설
+
+- 해설은 선택지 단위로 `exam_options.explanation`에 둔다(ERD 변경, 1.5절). 이의제기가 들어오면 해당 선택지 해설만 고칠 수 있다. `exam_questions.explanation`은 없앴다.
+- 시험 데이터(`content/aws-saa/exam/*.json`)의 해설은 문항 단위다. seed는 문항 해설을 정답 선택지에만 넣고 오답 선택지는 `NULL`로 둔다. 선택지에 `explanation`이 있으면 그 값을 쓴다.
+- 결과 조회는 선택지마다 `explanation`을 내려 준다. 응시 중 API에는 넣지 않는다.
 
 ### 1.1 응시 세션
 
@@ -105,7 +112,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
   - 문항이 시험에 속하는지
   - 선택지가 문항에 속하는지
 - 제출 순서:
-  1. `exam_answers`에 일괄 INSERT한다. 미응답 문항은 `option_id = NULL`로 넣는다.
+  1. `exam_answers`에 고른 선택지마다 1행씩 일괄 INSERT한다. 미응답 문항은 넣지 않는다.
   2. 세션의 `score`, `correct_count`, `ended_at`, 상태를 같은 트랜잭션에서 커밋한다.
   3. 같은 트랜잭션에서 `vision_live_status` 행을 지운다. 닫힌 세션은 관제 화면에서 빠지고 `vision_events` 이력만 남는다.
   4. 커밋한 뒤 Redis 키를 삭제한다. 삭제에 실패해도 키는 TTL로 사라진다.
@@ -153,11 +160,22 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 마이그레이션은 저장소에 없으므로 아래 SQL을 각 환경 DB에 적용한다. 되돌릴 때는 순서를 거꾸로 한다.
 
 ```sql
+-- 기존 문항은 TRUE로 채운 뒤 기본값을 뺀다(ERD에 기본값 없음)
 ALTER TABLE exam_questions ADD COLUMN is_scored BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE exam_answers DROP CONSTRAINT IF EXISTS fk_exam_answers_option_id_exam_options;
-ALTER TABLE exam_answers RENAME COLUMN option_id TO option_ids;
-ALTER TABLE exam_answers ALTER COLUMN option_ids TYPE BIGINT[]
-    USING CASE WHEN option_ids IS NULL THEN NULL ELSE ARRAY[option_ids] END;
+ALTER TABLE exam_questions ALTER COLUMN is_scored DROP DEFAULT;
+
+-- 해설을 문항에서 선택지로 옮긴다(정답 선택지에만 복사)
+ALTER TABLE exam_options ADD COLUMN explanation TEXT NULL;
+UPDATE exam_options o SET explanation = q.explanation
+    FROM exam_questions q WHERE o.question_id = q.id AND o.is_correct;
+ALTER TABLE exam_questions DROP COLUMN explanation;
+
+-- 답안: 선택지마다 1행, 정답 여부는 저장하지 않음
+DELETE FROM exam_answers WHERE option_id IS NULL;  -- 미응답은 '행 없음'으로 표현
+ALTER TABLE exam_answers ALTER COLUMN option_id SET NOT NULL;
+ALTER TABLE exam_answers DROP CONSTRAINT exam_answers_pkey;
+ALTER TABLE exam_answers ADD CONSTRAINT exam_answers_pkey PRIMARY KEY (session_id, question_id, option_id);
+ALTER TABLE exam_answers DROP COLUMN is_correct;
 ```
 
 ## 2. 비전 관제
@@ -224,7 +242,7 @@ POST /api/exam-sessions/{session_id}/yolo-events
 | 메서드 | 경로 | 비고 |
 | --- | --- | --- |
 | `GET` | `/api/admin/yolo/sessions` | 과목별 상태판. 진행 중이고 만료 전인 세션만. 판정 기준과 상태별 수(`in_exam`, `away`, `camera_error`, `inference_down`, `disconnected`)를 전체(`summary`)와 과목별(`courses[].summary`)로 포함. 끊김 판정 시 이벤트 기록(위) |
-| `GET` | `/api/admin/yolo/events?session_id=&limit=50` | 상태 이벤트 최근 순. 종료된 세션의 이력 포함 |
+| `GET` | `/api/admin/yolo/events?session_id=&limit=50` | 상태 이벤트 최근 순. 종료된 세션의 이력 포함. `limit`은 1~1000(관제 화면 50, 더보기 팝업 1000) |
 
 서버 판정(조회 시점 기준, 위에서부터 먼저 맞는 상태):
 
