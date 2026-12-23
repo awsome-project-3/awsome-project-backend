@@ -8,7 +8,11 @@
 - 수강 신청은 학생 본인만, ACTIVE 강의만 할 수 있다. 같은 강의를 다시 신청하면 409.
 - 강의 목록은 신청을 받는 ACTIVE 강의만 보여 준다. ACTIVE가 아닌 수강 중 강의는 내 수강 목록에서 본다.
 - 역할 검사(학생만)는 라우터의 require_student가 한다. 여기서는 수강 등록을 확인한다.
+- 연속 학습일은 섹션을 완료한 날(한국 시간) 기준이다. 오늘 또는 어제부터 거꾸로 하루씩 이어진 일수를 센다.
+- 모의시험 단원별 점수는 가장 최근에 끝난 세션 기준이다. 채점 규칙은 exam과 같다(복수 선택은 정답 집합과 같아야 정답, 미응답은 오답).
 """
+
+from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -19,7 +23,9 @@ from app.domains.learning.schemas import (
     CourseListOut,
     CourseOut,
     CourseProgressOut,
+    CourseStatsOut,
     EnrollmentOut,
+    ExamChapterScoreOut,
     MyEnrollmentsOut,
 )
 
@@ -143,3 +149,52 @@ def list_courses(db: Session, user_id: int) -> CourseListOut:
 
 def list_my_enrollments(db: Session, user_id: int) -> MyEnrollmentsOut:
     return MyEnrollmentsOut(items=[_enrollment_out(row) for row in repository.list_my_enrollments(db, user_id)])
+
+
+def _streak_days(study_dates: set[date], today: date) -> int:
+    """오늘(오늘 학습 전이면 어제)부터 거꾸로 이어진 학습일 수."""
+    day = today if today in study_dates else today - timedelta(days=1)
+    streak = 0
+    while day in study_dates:
+        streak += 1
+        day -= timedelta(days=1)
+    return streak
+
+
+def get_course_stats(db: Session, user_id: int, course_id: int) -> CourseStatsOut:
+    if not repository.course_exists(db, course_id):
+        raise AppException(LearningErrorCode.LEARNING_COURSE_NOT_FOUND)
+    _enrollment(db, user_id, course_id)
+    study_dates = repository.list_study_dates(db, user_id, course_id)
+    answered, correct = repository.practice_answer_counts(db, user_id, course_id)
+    session = repository.get_latest_exam_session(db, user_id, course_id)
+    return CourseStatsOut(
+        course_id=course_id,
+        tutor_question_count=repository.count_tutor_questions(db, user_id, course_id),
+        streak_days=_streak_days(set(study_dates), repository.today(db)),
+        last_studied_on=study_dates[0] if study_dates else None,
+        practice_answered_count=answered,
+        practice_correct_count=correct,
+        exam_session_id=session.id if session else None,
+        exam_ended_at=session.ended_at if session else None,
+        exam_chapter_scores=_exam_chapter_scores(db, session) if session else [],
+    )
+
+
+def _exam_chapter_scores(
+    db: Session, session: repository.ExamSessionRow
+) -> list[ExamChapterScoreOut]:
+    chosen = repository.list_exam_answers(db, session.id)
+    scores: dict[int, ExamChapterScoreOut] = {}
+    for question in repository.list_exam_scored_questions(db, session.exam_id):
+        score = scores.setdefault(
+            question.chapter_id,
+            ExamChapterScoreOut(
+                chapter_id=question.chapter_id, chapter_no=question.chapter_no, total=0, correct=0
+            ),
+        )
+        score.total += 1
+        picked = chosen.get(question.question_id, set())
+        if picked and picked == question.correct_option_ids:
+            score.correct += 1
+    return sorted(scores.values(), key=lambda s: s.chapter_no)

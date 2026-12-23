@@ -5,9 +5,19 @@ section_completions, chapter_progress, enrollments의 수강 상태(status, comp
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import column, exists, func, select, table, update
+from sqlalchemy import (
+    ColumnElement,
+    Date,
+    cast,
+    column,
+    exists,
+    func,
+    select,
+    table,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,7 +32,33 @@ enrollments_t = table(
     column("status"),
     column("completed_at"),
 )
-section_completions_t = table("section_completions", column("user_id"), column("section_id"))
+section_completions_t = table(
+    "section_completions", column("user_id"), column("section_id"), column("completed_at")
+)
+# 진도 통계용. 튜터 도메인 테이블은 읽기만 한다
+tutor_threads_t = table("tutor_threads", column("id"), column("user_id"), column("course_id"), column("mode"))
+tutor_messages_t = table("tutor_messages", column("thread_id"), column("role"))
+# 진도 통계용. AI가 질문하기·모의시험 테이블도 읽기만 한다
+practice_sets_t = table(
+    "practice_sets", column("id"), column("user_id"), column("chapter_id"), column("kind")
+)
+practice_answers_t = table("practice_answers", column("set_id"), column("is_correct"))
+exams_t = table("exams", column("id"), column("course_id"))
+exam_sessions_t = table(
+    "exam_sessions",
+    column("id"),
+    column("exam_id"),
+    column("user_id"),
+    column("status"),
+    column("ended_at"),
+)
+exam_questions_t = table(
+    "exam_questions", column("id"), column("exam_id"), column("chapter_id"), column("is_scored")
+)
+exam_options_t = table("exam_options", column("id"), column("question_id"), column("is_correct"))
+exam_answers_t = table("exam_answers", column("session_id"), column("question_id"), column("option_id"))
+# 채점이 끝난 모의시험 세션 상태
+EXAM_CLOSED = ("SUBMITTED", "TIMED_OUT")
 chapter_progress_t = table(
     "chapter_progress", column("user_id"), column("chapter_id"), column("status"), column("completed_at")
 )
@@ -32,6 +68,8 @@ IN_PROGRESS = "IN_PROGRESS"
 COMPLETED = "COMPLETED"
 # 수강 신청을 받는 강의 상태
 COURSE_ACTIVE = "ACTIVE"
+# 학습일은 한국 시간 날짜로 센다
+STUDY_TIMEZONE = "Asia/Seoul"
 
 
 @dataclass(frozen=True)
@@ -65,6 +103,21 @@ class MyEnrollmentRow:
     completed_at: datetime | None
     total_sections: int
     completed_sections: int
+
+
+@dataclass(frozen=True)
+class ExamSessionRow:
+    id: str
+    exam_id: int
+    ended_at: datetime
+
+
+@dataclass(frozen=True)
+class ExamQuestionRow:
+    question_id: int
+    chapter_id: int
+    chapter_no: int
+    correct_option_ids: frozenset[int]
 
 
 @dataclass(frozen=True)
@@ -275,3 +328,114 @@ def get_course_progress(db: Session, user_id: int, course_id: int) -> CourseProg
         total_chapters=total_chapters or 0,
         completed_chapter_ids=list(completed_chapter_ids),
     )
+
+
+def count_tutor_questions(db: Session, user_id: int, course_id: int) -> int:
+    """학습 중(LEARNING) 튜터에게 보낸 질문 수. 모의시험 중 대화(EXAM)는 제외."""
+    stmt = (
+        select(func.count())
+        .select_from(tutor_messages_t)
+        .join(tutor_threads_t, tutor_threads_t.c.id == tutor_messages_t.c.thread_id)
+        .where(
+            tutor_threads_t.c.user_id == user_id,
+            tutor_threads_t.c.course_id == course_id,
+            tutor_threads_t.c.mode == "LEARNING",
+            tutor_messages_t.c.role == "USER",
+        )
+    )
+    return db.scalar(stmt) or 0
+
+
+def _local_date(value: ColumnElement[datetime]) -> ColumnElement[date]:
+    return cast(func.timezone(STUDY_TIMEZONE, value), Date)
+
+
+def today(db: Session) -> date:
+    """DB 기준 오늘 날짜(한국 시간)."""
+    return db.scalar(select(_local_date(func.now())))
+
+
+def list_study_dates(db: Session, user_id: int, course_id: int) -> list[date]:
+    """강의의 섹션을 완료한 날짜(한국 시간). 최근 날짜 순, 중복 없음."""
+    day = _local_date(section_completions_t.c.completed_at).label("day")
+    stmt = (
+        select(day)
+        .select_from(section_completions_t)
+        .join(sections_t, sections_t.c.id == section_completions_t.c.section_id)
+        .join(chapters_t, chapters_t.c.id == sections_t.c.chapter_id)
+        .where(section_completions_t.c.user_id == user_id, chapters_t.c.course_id == course_id)
+        .group_by(day)
+        .order_by(day.desc())
+    )
+    return list(db.scalars(stmt).all())
+
+
+def practice_answer_counts(db: Session, user_id: int, course_id: int) -> tuple[int, int]:
+    """완료한 단원의 AI가 질문하기 답안 수와 정답 수. 재응시를 포함한 모든 풀이의 답안."""
+    a, s = practice_answers_t.c, practice_sets_t.c
+    stmt = (
+        select(func.count(), func.count().filter(a.is_correct.is_(True)))
+        .select_from(practice_answers_t)
+        .join(practice_sets_t, s.id == a.set_id)
+        .join(chapters_t, chapters_t.c.id == s.chapter_id)
+        .join(
+            chapter_progress_t,
+            (chapter_progress_t.c.chapter_id == s.chapter_id)
+            & (chapter_progress_t.c.user_id == s.user_id),
+        )
+        .where(
+            s.user_id == user_id,
+            s.kind == "PRACTICE",
+            chapters_t.c.course_id == course_id,
+            chapter_progress_t.c.status == COMPLETED,
+        )
+    )
+    answered, correct = db.execute(stmt).one()
+    return answered, correct
+
+
+def get_latest_exam_session(db: Session, user_id: int, course_id: int) -> ExamSessionRow | None:
+    """강의 모의시험 중 가장 최근에 끝난(채점된) 세션."""
+    e = exam_sessions_t.c
+    row = db.execute(
+        select(e.id, e.exam_id, e.ended_at)
+        .join(exams_t, exams_t.c.id == e.exam_id)
+        .where(e.user_id == user_id, exams_t.c.course_id == course_id, e.status.in_(EXAM_CLOSED))
+        .order_by(e.ended_at.desc())
+        .limit(1)
+    ).first()
+    return ExamSessionRow(*row) if row else None
+
+
+def list_exam_scored_questions(db: Session, exam_id: int) -> list[ExamQuestionRow]:
+    """시험의 채점 문항과 단원, 정답 선택지. 단원이 없는 문항은 제외."""
+    q = exam_questions_t.c
+    rows = db.execute(
+        select(q.id, q.chapter_id, chapters_t.c.chapter_no, exam_options_t.c.id)
+        .join(chapters_t, chapters_t.c.id == q.chapter_id)
+        .outerjoin(
+            exam_options_t,
+            (exam_options_t.c.question_id == q.id) & exam_options_t.c.is_correct.is_(True),
+        )
+        .where(q.exam_id == exam_id, q.is_scored.is_(True))
+    ).all()
+    questions: dict[int, tuple[int, int, set[int]]] = {}
+    for question_id, chapter_id, chapter_no, option_id in rows:
+        entry = questions.setdefault(question_id, (chapter_id, chapter_no, set()))
+        if option_id is not None:
+            entry[2].add(option_id)
+    return [
+        ExamQuestionRow(question_id, chapter_id, chapter_no, frozenset(options))
+        for question_id, (chapter_id, chapter_no, options) in questions.items()
+    ]
+
+
+def list_exam_answers(db: Session, session_id: str) -> dict[int, set[int]]:
+    """세션의 문항별 고른 선택지. 복수 선택은 선택지마다 한 행."""
+    a = exam_answers_t.c
+    chosen: dict[int, set[int]] = {}
+    for question_id, option_id in db.execute(
+        select(a.question_id, a.option_id).where(a.session_id == session_id)
+    ).all():
+        chosen.setdefault(question_id, set()).add(option_id)
+    return chosen

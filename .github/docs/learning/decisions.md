@@ -11,6 +11,7 @@
 | `GET` | `/api/enrollments/me` | 로그인한 수강생이 신청한 강의 목록(`MyEnrollmentsOut`) | 학생 |
 | `GET` | `/api/courses/{course_id}/progress` | 로그인한 수강생의 강의별 진도 조회 | 학생, 수강 등록 필수 |
 | `POST` | `/api/sections/{section_id}/completion` | 섹션 완료 기록 후 갱신된 강의 진도 반환 | 학생, 수강 등록 필수 |
+| `GET` | `/api/courses/{course_id}/stats` | 진도 보기 화면의 학습 통계(`CourseStatsOut`) | 학생, 수강 등록 필수 |
 
 진도 조회·섹션 완료 API는 같은 응답(`CourseProgressOut`)을 반환한다.
 
@@ -38,6 +39,19 @@
 | 내 수강 목록 | 본인 `enrollments`만 최근 신청 순. 강의 코드·이름, 신청 시각, 수강 상태·완료 시각, 전체·완료 섹션 수, 진도율 포함. 진도율 계산은 진도 조회 API와 같음 |
 
 `EnrollmentOut`의 `course_id`, `course_code`, `course_title`은 목차 API(`CourseChaptersOut`)와 같은 이름이다.
+
+학습 통계 API(`CourseStatsOut`)는 진도 보기 화면의 숫자 카드용이다.
+
+| 필드 | 설명 |
+| --- | --- |
+| `tutor_question_count` | 학습 중 AI 튜터에게 보낸 질문 수. `tutor_threads.mode = 'LEARNING'`인 대화의 `tutor_messages.role = 'USER'` 수. 모의시험 중 대화(`EXAM`)는 제외 |
+| `streak_days` | 연속 학습일. 섹션을 완료한 날(한국 시간, `section_completions.completed_at`)이 오늘부터 하루도 빠짐없이 이어진 일수. 오늘 아직 학습하지 않았으면 어제부터 셈. 끊겼으면 0 |
+| `last_studied_on` | 마지막으로 섹션을 완료한 날(한국 시간). 없으면 `null` |
+| `practice_answered_count`, `practice_correct_count` | 완료한 단원(`chapter_progress.status = 'COMPLETED'`)의 AI가 질문하기 답안 수와 정답 수. 재응시를 포함한 모든 풀이(`practice_sets.kind = 'PRACTICE'`)의 `practice_answers`. 진도 보기의 퀴즈 정답률 |
+| `exam_session_id`, `exam_ended_at` | 단원별 점수의 기준인 가장 최근에 끝난(`SUBMITTED`, `TIMED_OUT`) 모의시험 세션. 없으면 `null` |
+| `exam_chapter_scores` | 그 세션의 단원별 채점 문항 수(`total`)와 정답 수(`correct`). 단원은 `exam_questions.chapter_id`, 채점 문항(`is_scored`)만. 채점은 exam과 같음(복수 선택은 정답 집합과 같아야 정답, 미응답은 오답). 진도 보기의 약점 단원과 학습 제안 기준 |
+
+연속 학습일은 처음 완료한 시각만 남기므로(복습은 기록되지 않음) 복습만 한 날은 학습일로 세지 않는다. 튜터·AI가 질문하기·모의시험 테이블은 경량 테이블 참조로 읽기만 한다. 응시 중 시간이 지난 세션은 exam이 닫기 전까지 집계하지 않는다.
 
 ## 진도 규칙
 
