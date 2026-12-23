@@ -95,6 +95,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 - 시작할 수 있는 시험은 `exams.status = 'PUBLISHED'`다. 그 밖의 상태와 없는 시험은 `404 EXAM_NOT_FOUND`로 같게 응답한다. 수강 등록하지 않은 강의의 시험은 `403 EXAM_NOT_ENROLLED`다.
 - 강의를 모두 수강(`enrollments.status = 'COMPLETED'`)해야 시작할 수 있다. 수강 등록만 했으면 `403 EXAM_COURSE_NOT_COMPLETED`다. 학습 화면 버튼만 막으면 시험 목록 주소나 API로 바로 시작할 수 있어 서버에서 검사한다.
   - 시험 목록(`GET /api/exams`)은 수강 등록한 강의의 시험을 모두 보여 주고 `course_completed`로 응시 가능 여부를 알려 준다. 프론트는 `false`면 응시 버튼을 막는다.
+  - 시험마다 진행 중 세션(`in_progress_session_id`), 가장 최근에 끝난 결과(`last_result`), 끝난 응시 중 최고 점수(`best_score`)를 함께 준다. 별도 집계 컬럼 없이 `exam_sessions`에서 계산한다. 홈 화면 모의시험 카드가 이 값으로 최근·최고 점수와 응시하기·이어서 응시하기·재응시하기 버튼을 고른다.
   - 이미 시작한 세션의 조회·답안 저장·제출은 다시 검사하지 않는다.
 - `expires_at = 시작 시각 + exams.time_limit_min`이다.
 - 세션을 만들 때 같은 트랜잭션에서 비전 관제 초기 상태를 기록한다. `vision_live_status` 1행(`last_heartbeat_at` = 시작 시각, `last_inference_at` = `checked_at`)과 `vision_events` 첫 행이다. 첫 Heartbeat 전에 브라우저가 꺼져도 30초 뒤 연결 끊김으로 판정된다.
@@ -125,6 +126,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
   1. `exam_answers`에 고른 선택지마다 1행씩 일괄 INSERT한다. 미응답 문항은 넣지 않는다.
   2. 세션의 `score`, `correct_count`, `ended_at`, 상태를 같은 트랜잭션에서 커밋한다.
   3. 같은 트랜잭션에서 `vision_live_status` 행을 지운다. 닫힌 세션은 관제 화면에서 빠지고 `vision_events` 이력만 남는다.
+     같은 트랜잭션에서 `vision_events`에 종료 이벤트 1행(`seat_state = UNKNOWN`, `health` = `SUBMITTED` 또는 `TIMED_OUT`)을 남긴다. 관제 이력에 "응시 중 → 제출 완료"(시간 종료면 "→ 시간 종료")로 보인다. 시각은 제출 시각, 시간 종료면 `expires_at`이고 직전 이벤트보다 앞서지 않게 맞춘다.
   4. 커밋한 뒤 Redis 키를 삭제한다. 삭제에 실패해도 키는 TTL로 사라진다.
 - 시간 종료: 별도 스케줄러 없이 세션에 접근할 때 판단한다. 시험 목록·세션 조회·답안 저장·제출·결과 조회·새 응시 시작에서 `expires_at`이 지난 `IN_PROGRESS` 세션을 `TIMED_OUT`으로 닫고 그때까지 저장된 답으로 채점한다. 시간이 지난 뒤 들어온 답안 저장은 `409 EXAM_SESSION_CLOSED`, 제출은 `TIMED_OUT`으로 채점한 결과를 돌려준다. 관제 화면은 `expires_at`이 지난 세션을 이미 뺀다.
 - 제출은 멱등이다. 이미 닫힌 세션에 다시 제출하면 기존 결과를 돌려준다. 조건부 UPDATE(1.1절)가 1행을 바꾼 요청만 채점한다.
@@ -263,7 +265,7 @@ POST /api/exam-sessions/{session_id}/yolo-events
 | 추론 장애 | Heartbeat는 오는데 마지막 추론 시각이 15초 넘게 갱신되지 않는다. 응시자 PC의 추론 실패 보고(`INFERENCE_ERROR`)와 자리 확인 결과 없음(`UNKNOWN`)도 포함 | `INFERENCE_DOWN` | 회색 · 추론 장애 |
 | 자리 비움 | 추론은 정상인데 사람이 10초 이어서 검출되지 않는다 | `AWAY` | 빨강 |
 | 응시 중 | Heartbeat가 오고 추론이 정상이며 사람이 검출된다. 자리 비움 10초 미만도 여기에 둔다 | `IN_EXAM` | 파랑 |
-| 시험 종료 | 답안 제출이나 시간 종료로 응시 세션이 닫힌다 | 없음 | 상태판에서 빠지고 이력만 남는다 |
+| 시험 종료 | 답안 제출이나 시간 종료로 응시 세션이 닫힌다 | 없음 | 상태판에서 빠지고 이력에 `제출 완료`·`시간 종료` 이벤트가 남는다 |
 
 - 시험 화면과 추론은 같은 브라우저 페이지에서 돌므로 Heartbeat는 하나로 보낸다. 페이지가 닫히거나 네트워크가 끊기면 둘 다 멈춰 연결 끊김으로 판정된다.
 - 자리 비움 지속 시간은 마지막으로 이어진 `AWAY` 이벤트 구간의 시작 시각부터 센다.

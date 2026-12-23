@@ -52,6 +52,13 @@ def answer(client, session_id: str, no: int, labels: str):
     )
 
 
+def _events(db: Session, session_id: str) -> list[tuple[str, str]]:
+    rows = db.execute(
+        text("SELECT seat_state, health FROM vision_events WHERE session_id = :i ORDER BY id"), {"i": session_id}
+    ).all()
+    return [tuple(r) for r in rows]
+
+
 def expire(db: Session, session_id: str) -> None:
     db.execute(
         text("UPDATE exam_sessions SET expires_at = now() - interval '1 second' WHERE id = :i"), {"i": session_id}
@@ -145,9 +152,9 @@ def test_submit_grades_scored_questions_and_closes_session(client, db, answer_st
         {"i": session_id},
     ).one()
     assert tuple(session) == ("SUBMITTED", 67, 2, True)
-    # 관제 화면에서 빠지고 이력만 남는다
+    # 관제 화면에서 빠지고 이력에는 시작 이벤트 뒤에 제출 완료 이벤트가 남는다
     assert db.execute(text("SELECT count(*) FROM vision_live_status")).scalar_one() == 0
-    assert db.execute(text("SELECT count(*) FROM vision_events")).scalar_one() == 1
+    assert _events(db, session_id) == [("SEATED", "OK"), ("UNKNOWN", "SUBMITTED")]
     assert answer_store.load(session_id) == {}
 
 
@@ -167,11 +174,13 @@ def test_partial_multi_select_and_unanswered_are_wrong(client, db, session_id) -
     ]
 
 
-def test_closed_session_rejects_answers_and_resubmit_returns_same_result(client, session_id) -> None:
+def test_closed_session_rejects_answers_and_resubmit_returns_same_result(client, db, session_id) -> None:
     first = client.post(f"/api/exam-sessions/{session_id}/submit").json()
 
     assert_error(answer(client, session_id, 1, "A"), ExamErrorCode.EXAM_SESSION_CLOSED)
     assert client.post(f"/api/exam-sessions/{session_id}/submit").json() == first
+    # 다시 제출해도 종료 이벤트는 한 번만 남는다
+    assert _events(db, session_id) == [("SEATED", "OK"), ("UNKNOWN", "SUBMITTED")]
     detail = client.get(f"/api/exam-sessions/{session_id}").json()
     assert (detail["status"], detail["questions"], detail["remaining_seconds"]) == ("SUBMITTED", [], 0)
 
@@ -199,6 +208,11 @@ def test_result_shows_answers_after_close_only(client, session_id) -> None:
 
 def test_expired_session_is_timed_out_and_graded_on_access(client, db, session_id) -> None:
     answer(client, session_id, 1, "A")
+    # 시작 이벤트가 만료 시각보다 앞서도록 과거로 옮긴다(실제 응시처럼)
+    db.execute(
+        text("UPDATE vision_events SET occurred_at = occurred_at - interval '10 minutes' WHERE session_id = :i"),
+        {"i": session_id},
+    )
     expire(db, session_id)
 
     detail = client.get(f"/api/exam-sessions/{session_id}")
@@ -207,6 +221,16 @@ def test_expired_session_is_timed_out_and_graded_on_access(client, db, session_i
     assert detail.json()["questions"] == []
     result = client.get(f"/api/exam-sessions/{session_id}/result").json()
     assert (result["status"], result["correct_count"]) == ("TIMED_OUT", 1)
+    # 시간 종료 이벤트는 접근 시각이 아니라 실제 종료 시각(expires_at)으로 남는다
+    assert _events(db, session_id) == [("SEATED", "OK"), ("UNKNOWN", "TIMED_OUT")]
+    end_at, expires_at = db.execute(
+        text(
+            "SELECT e.occurred_at, s.expires_at FROM vision_events e JOIN exam_sessions s ON s.id = e.session_id"
+            " WHERE e.session_id = :i ORDER BY e.id DESC LIMIT 1"
+        ),
+        {"i": session_id},
+    ).one()
+    assert end_at == expires_at
 
 
 def test_answer_after_expiry_rejected_and_submit_after_expiry_is_timed_out(client, db, session_id) -> None:
@@ -235,12 +259,33 @@ def test_exam_list_shows_enrolled_published_exams_with_progress(client, session_
     assert [e["exam_id"] for e in exams] == [EXAM]  # 검수 중(DRAFT) 시험과 미수강 강의 시험 제외
     assert exams[0]["in_progress_session_id"] == session_id
     assert exams[0]["last_result"] is None
+    assert exams[0]["best_score"] is None  # 진행 중 세션은 최고 점수에 넣지 않는다
 
     client.post(f"/api/exam-sessions/{session_id}/submit")
     exam = client.get("/api/exams").json()["exams"][0]
     assert exam["in_progress_session_id"] is None
     assert exam["last_result"]["session_id"] == session_id
     assert exam["last_result"]["status"] == "SUBMITTED"
+    assert exam["best_score"] == 0
+
+
+def test_exam_list_best_score_is_max_of_closed_sessions(client, db, session_id) -> None:
+    answer(client, session_id, 1, "A")  # 채점 3문항 중 1개 정답 = 33점
+    client.post(f"/api/exam-sessions/{session_id}/submit")
+    # 재응시 후 더 낮은 점수로 끝나도 최고 점수는 유지된다
+    db.execute(
+        text(
+            "INSERT INTO exam_sessions (id, exam_id, user_id, status, started_at, expires_at, ended_at, score,"
+            " correct_count) SELECT gen_random_uuid()::text, exam_id, user_id, 'SUBMITTED',"
+            " started_at + interval '1 hour', expires_at + interval '1 hour', started_at + interval '61 minutes', 0, 0"
+            " FROM exam_sessions WHERE id = :i"
+        ),
+        {"i": session_id},
+    )
+    db.commit()
+
+    exam = client.get("/api/exams").json()["exams"][0]
+    assert (exam["last_result"]["score"], exam["best_score"]) == (0, 33)
 
 
 @pytest.mark.parametrize("role", ["INSTRUCTOR", "ADMIN"])

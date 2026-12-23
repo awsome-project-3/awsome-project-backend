@@ -355,7 +355,12 @@ def test_events_include_history_of_closed_sessions(client, login, session_id) ->
     res = client.get("/api/admin/yolo/events", params={"session_id": session_id})
     assert res.status_code == 200
     items = res.json()["events"]
-    assert [(e["seat_state"], e["session_status"]) for e in items] == [("AWAY", "SUBMITTED"), ("SEATED", "SUBMITTED")]
+    # 최근 순. 제출하면 종료 사유(health = SUBMITTED) 이벤트가 맨 위에 남는다
+    assert [(e["seat_state"], e["health"], e["session_status"]) for e in items] == [
+        ("UNKNOWN", "SUBMITTED", "SUBMITTED"),
+        ("AWAY", "OK", "SUBMITTED"),
+        ("SEATED", "OK", "SUBMITTED"),
+    ]
     assert items[0]["student_name"] == "김학생"
 
 
