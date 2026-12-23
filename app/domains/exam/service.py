@@ -230,6 +230,9 @@ def list_exams(db: Session, store: AnswerStore, user_id: int) -> ExamListOut:
         mine = [s for s in sessions if s.exam_id == exam.exam_id]
         in_progress = next((s for s in mine if s.status == repo.IN_PROGRESS), None)
         last = next((s for s in mine if s.status != repo.IN_PROGRESS), None)
+        best_score = max(
+            (s.score for s in mine if s.status != repo.IN_PROGRESS and s.score is not None), default=None
+        )
         last_result = None
         if last is not None and last.ended_at is not None:
             scored_count = sum(1 for q in repo.list_questions(db, exam.exam_id) if q.is_scored)
@@ -250,6 +253,7 @@ def list_exams(db: Session, store: AnswerStore, user_id: int) -> ExamListOut:
                 time_limit_min=exam.time_limit_min,
                 course_completed=exam.course_completed,
                 in_progress_session_id=in_progress.id if in_progress else None,
+                best_score=best_score,
                 last_result=last_result,
             )
         )

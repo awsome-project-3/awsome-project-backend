@@ -259,12 +259,33 @@ def test_exam_list_shows_enrolled_published_exams_with_progress(client, session_
     assert [e["exam_id"] for e in exams] == [EXAM]  # 검수 중(DRAFT) 시험과 미수강 강의 시험 제외
     assert exams[0]["in_progress_session_id"] == session_id
     assert exams[0]["last_result"] is None
+    assert exams[0]["best_score"] is None  # 진행 중 세션은 최고 점수에 넣지 않는다
 
     client.post(f"/api/exam-sessions/{session_id}/submit")
     exam = client.get("/api/exams").json()["exams"][0]
     assert exam["in_progress_session_id"] is None
     assert exam["last_result"]["session_id"] == session_id
     assert exam["last_result"]["status"] == "SUBMITTED"
+    assert exam["best_score"] == 0
+
+
+def test_exam_list_best_score_is_max_of_closed_sessions(client, db, session_id) -> None:
+    answer(client, session_id, 1, "A")  # 채점 3문항 중 1개 정답 = 33점
+    client.post(f"/api/exam-sessions/{session_id}/submit")
+    # 재응시 후 더 낮은 점수로 끝나도 최고 점수는 유지된다
+    db.execute(
+        text(
+            "INSERT INTO exam_sessions (id, exam_id, user_id, status, started_at, expires_at, ended_at, score,"
+            " correct_count) SELECT gen_random_uuid()::text, exam_id, user_id, 'SUBMITTED',"
+            " started_at + interval '1 hour', expires_at + interval '1 hour', started_at + interval '61 minutes', 0, 0"
+            " FROM exam_sessions WHERE id = :i"
+        ),
+        {"i": session_id},
+    )
+    db.commit()
+
+    exam = client.get("/api/exams").json()["exams"][0]
+    assert (exam["last_result"]["score"], exam["best_score"]) == (0, 33)
 
 
 @pytest.mark.parametrize("role", ["INSTRUCTOR", "ADMIN"])

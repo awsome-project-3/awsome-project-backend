@@ -95,6 +95,7 @@ AWS Certified Solutions Architect – Associate(SAA-C03) 실제 시험 형식을
 - 시작할 수 있는 시험은 `exams.status = 'PUBLISHED'`다. 그 밖의 상태와 없는 시험은 `404 EXAM_NOT_FOUND`로 같게 응답한다. 수강 등록하지 않은 강의의 시험은 `403 EXAM_NOT_ENROLLED`다.
 - 강의를 모두 수강(`enrollments.status = 'COMPLETED'`)해야 시작할 수 있다. 수강 등록만 했으면 `403 EXAM_COURSE_NOT_COMPLETED`다. 학습 화면 버튼만 막으면 시험 목록 주소나 API로 바로 시작할 수 있어 서버에서 검사한다.
   - 시험 목록(`GET /api/exams`)은 수강 등록한 강의의 시험을 모두 보여 주고 `course_completed`로 응시 가능 여부를 알려 준다. 프론트는 `false`면 응시 버튼을 막는다.
+  - 시험마다 진행 중 세션(`in_progress_session_id`), 가장 최근에 끝난 결과(`last_result`), 끝난 응시 중 최고 점수(`best_score`)를 함께 준다. 별도 집계 컬럼 없이 `exam_sessions`에서 계산한다. 홈 화면 모의시험 카드가 이 값으로 최근·최고 점수와 응시하기·이어서 응시하기·재응시하기 버튼을 고른다.
   - 이미 시작한 세션의 조회·답안 저장·제출은 다시 검사하지 않는다.
 - `expires_at = 시작 시각 + exams.time_limit_min`이다.
 - 세션을 만들 때 같은 트랜잭션에서 비전 관제 초기 상태를 기록한다. `vision_live_status` 1행(`last_heartbeat_at` = 시작 시각, `last_inference_at` = `checked_at`)과 `vision_events` 첫 행이다. 첫 Heartbeat 전에 브라우저가 꺼져도 30초 뒤 연결 끊김으로 판정된다.
