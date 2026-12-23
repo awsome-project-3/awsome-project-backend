@@ -51,6 +51,14 @@ class PracticeQuestionOut(BaseModel):
     )
 
 
+class PracticeSetSummaryOut(BaseModel):
+    id: int
+    chapter_id: int
+    total: int = Field(description="문제 수")
+    correct_count: int = Field(description="맞힌 문제 수")
+    finished_at: datetime | None = Field(description="모든 문제를 푼 시각. 푸는 중이면 null")
+
+
 class PracticeSetOut(BaseModel):
     id: int
     chapter_id: int

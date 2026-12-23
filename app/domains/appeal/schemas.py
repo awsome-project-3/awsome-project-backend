@@ -39,6 +39,17 @@ class AppealCorrectionCreate(BaseModel):
     )
 
 
+class AppealCorrectionReject(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] = (
+        Field(description="학생과 강사에게 표시하는 거절 사유")
+    )
+
+
+class AppealCorrectionRejectionOut(BaseModel):
+    reason: str
+    rejected_at: datetime
+
+
 class AppealDecisionOut(BaseModel):
     decision: Decision
     reason: str
@@ -57,10 +68,13 @@ class AppealOut(BaseModel):
     reason: str
     status: str = Field(
         description="WAITING_INSTRUCTOR 강사 결정 대기, WAITING_ADMIN_FIX 정정 승인 후 문항 정정 대기, "
-        "RESOLVED 문항 정정 완료, REJECTED 기존 점수 유지"
+        "RESOLVED 문항 정정 완료, REJECTED 기존 점수 유지, ADMIN_REJECTED 관리자가 정정 거절"
     )
     created_at: datetime
     decision: AppealDecisionOut | None
+    correction_rejection: AppealCorrectionRejectionOut | None = Field(
+        description="관리자의 정정 거절. 거절하지 않았으면 null"
+    )
 
 
 class AppealOptionOut(BaseModel):

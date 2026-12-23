@@ -145,6 +145,21 @@ def test_unfinished_set_is_resumed_and_finished_set_starts_over(client, start):
     assert again["id"] != first["id"] and again["answered_count"] == 0
 
 
+def test_latest_sets_show_last_result_and_unfinished_set(client, login, start):
+    for correct in (False, True):
+        practice_set = start().json()
+        for index in range(3):
+            answer(client, practice_set, index, correct=correct)
+    unfinished = start().json()
+    latest = client.get(URL).json()
+    assert [(s["id"], s["correct_count"], s["finished_at"] is None) for s in latest] == [
+        (practice_set["id"], 3, False),
+        (unfinished["id"], 0, True),
+    ]
+    login(OTHER_STUDENT)
+    assert client.get(URL).json() == []
+
+
 def test_question_cannot_be_answered_twice(client, start, db):
     practice_set = start().json()
     answer(client, practice_set, 0, correct=False)
@@ -215,3 +230,4 @@ def test_only_students_can_practice(client, login, role):
     login(3, role)
     assert client.post(URL, json={"chapter_id": DONE}).status_code == 403
     assert client.get(f"{URL}/1").status_code == 403
+    assert client.get(URL).status_code == 403

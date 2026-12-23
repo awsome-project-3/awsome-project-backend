@@ -25,6 +25,7 @@ from app.domains.practice.schemas import (
     PracticeOptionOut,
     PracticeQuestionOut,
     PracticeSetOut,
+    PracticeSetSummaryOut,
     PracticeSourceOut,
 )
 
@@ -45,6 +46,13 @@ def start_set(db: Session, user_id: int, chapter_id: int) -> PracticeSetOut:
         db.add(practice_set)
         db.commit()
     return _to_out(db, practice_set)
+
+
+def list_latest_sets(db: Session, user_id: int) -> list[PracticeSetSummaryOut]:
+    return [
+        PracticeSetSummaryOut.model_validate(practice_set, from_attributes=True)
+        for practice_set in repository.list_latest_sets(db, user_id)
+    ]
 
 
 def get_set(db: Session, user_id: int, set_id: int) -> PracticeSetOut:

@@ -1,10 +1,12 @@
 """이의신청 업무 규칙.
 
 - 본인이 제출한 답에 한 번만 신청 가능
-- 강사가 결정하기 전까지 기존 점수 유지. 승인하면 신청한 학생의 점수만 정정
+- 강사가 결정하기 전까지 기존 점수 유지. 강사가 승인해도 관리자가 정정해야 신청한 학생의 점수에 반영
 - 문항의 정답은 강사가 정하고, 관리자는 확인 후 정답과 해설 반영
+- 최종 권한은 관리자. 정정을 거절하면 문항과 점수 모두 유지
 """
 
+import uuid
 from collections.abc import Sequence
 
 from sqlalchemy import Row
@@ -13,10 +15,20 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import AppException
 from app.domains.appeal import repository
 from app.domains.appeal.errors import AppealErrorCode
-from app.domains.appeal.models import Appeal
-from app.domains.appeal.review import APPROVED, RESOLVED, WAITING, resume_appeal, start_appeal
+from app.domains.appeal.models import Appeal, AuditLog
+from app.domains.appeal.review import (
+    ADMIN_REJECTED,
+    APPROVED,
+    REJECTED,
+    RESOLVED,
+    WAITING,
+    resume_appeal,
+    start_appeal,
+)
 from app.domains.appeal.schemas import (
     AppealCorrectionCreate,
+    AppealCorrectionReject,
+    AppealCorrectionRejectionOut,
     AppealCreate,
     AppealDecisionCreate,
     AppealDecisionOut,
@@ -26,7 +38,7 @@ from app.domains.appeal.schemas import (
     AppealReviewOut,
 )
 from app.domains.practice.models import AiQuestion, PracticeAnswer
-from app.domains.practice.service import correct_question
+from app.domains.practice.service import correct_answer, correct_question
 
 
 def create_appeal(db: Session, user_id: int, payload: AppealCreate) -> AppealOut:
@@ -51,7 +63,8 @@ def list_reviews(db: Session, instructor_id: int) -> AppealReviewList:
 
 
 def list_corrections(db: Session) -> AppealReviewList:
-    return _to_list(repository.list_reviews(db, statuses=(APPROVED, RESOLVED)), APPROVED)
+    decided = repository.list_reviews(db, statuses=(APPROVED, RESOLVED, REJECTED, ADMIN_REJECTED))
+    return _to_list(decided, APPROVED)
 
 
 def correct(
@@ -66,11 +79,43 @@ def correct(
     if explanations.keys() != {option.id for option in review.options}:
         raise AppException(AppealErrorCode.APPEAL_INVALID_EXPLANATIONS)
     label = appeal.decision.corrected_answer
+    option_id = next(option.id for option in review.options if option.label == int(label))
     correct_question(
         db, review.question_id, int(label), explanations, admin_id, appeal.decision.id
     )
     for same in repository.list_same_corrections(db, review.question_id, label, APPROVED):
         same.status = RESOLVED
+        correct_answer(db, same.answer_id, option_id)
+    db.commit()
+    return _get_review(db, appeal_id)
+
+
+def reject_correction(
+    db: Session, admin_id: int, appeal_id: int, payload: AppealCorrectionReject
+) -> AppealReviewOut:
+    question_id = _get_review(db, appeal_id).question_id
+    repository.lock_question(db, question_id)
+    appeal = repository.lock_appeal(db, appeal_id)
+    if appeal.status != APPROVED:
+        raise AppException(AppealErrorCode.APPEAL_NOT_WAITING_FIX)
+    label = appeal.decision.corrected_answer
+    request_id = str(uuid.uuid4())
+    # 정정과 마찬가지로 같은 문항의 같은 요청은 함께 처리
+    for same in repository.list_same_corrections(db, question_id, label, APPROVED):
+        same.status = ADMIN_REJECTED
+        db.add(
+            AuditLog(
+                actor_id=admin_id,
+                request_id=request_id,
+                action_type=repository.CORRECTION_REJECTED,
+                target_type="APPEAL",
+                target_id=str(same.id),
+                before_value={"status": APPROVED},
+                after_value={"status": ADMIN_REJECTED},
+                reason=payload.reason,
+                result="SUCCESS",
+            )
+        )
     db.commit()
     return _get_review(db, appeal_id)
 
@@ -117,7 +162,9 @@ def _to_list(rows: Sequence[Row], waiting_status: str) -> AppealReviewList:
     return AppealReviewList(waiting_count=len(waiting), items=waiting + done)
 
 
-def _to_out(appeal: Appeal, answer: PracticeAnswer, stem: str) -> AppealOut:
+def _to_out(
+    appeal: Appeal, answer: PracticeAnswer, stem: str, rejection: AuditLog | None = None
+) -> AppealOut:
     decision = appeal.decision
     return AppealOut(
         id=appeal.id,
@@ -135,13 +182,17 @@ def _to_out(appeal: Appeal, answer: PracticeAnswer, stem: str) -> AppealOut:
             corrected_label=decision.corrected_answer,
             decided_at=decision.decided_at,
         ),
+        correction_rejection=rejection
+        and AppealCorrectionRejectionOut(
+            reason=rejection.reason, rejected_at=rejection.created_at
+        ),
     )
 
 
 def _to_review(row: Row) -> AppealReviewOut:
-    appeal, question, answer, nickname, chapter_title = row
+    appeal, question, answer, nickname, chapter_title, rejection = row
     return AppealReviewOut(
-        **_to_out(appeal, answer, question.stem).model_dump(),
+        **_to_out(appeal, answer, question.stem, rejection).model_dump(),
         student_name=nickname,
         chapter_title=chapter_title,
         options=[
