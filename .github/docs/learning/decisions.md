@@ -109,7 +109,7 @@
 
 ### 스키마 변경 (ERD 대비)
 
-마이그레이션은 저장소에 없으므로 아래 SQL을 각 환경 DB에 적용한다. 여러 번 실행해도 같다. 인덱스가 없어도 검색 결과는 같고 속도만 다르다.
+`migrations/`의 `0006_course_search_trgm`으로 적용한다. 내용은 아래 SQL과 같다. 인덱스가 없어도 검색 결과는 같고 속도만 다르다.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
