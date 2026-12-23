@@ -4,7 +4,21 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Row, String, case, cast, column, func, literal, select, table, union, union_all
+from sqlalchemy import (
+    Row,
+    String,
+    case,
+    cast,
+    column,
+    func,
+    literal,
+    null,
+    select,
+    table,
+    union,
+    union_all,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.domains.appeal.models import Appeal, AppealDecision, AuditLog
@@ -92,8 +106,9 @@ def count_waiting_corrections(db: Session) -> int:
     return db.scalar(select(func.count(Appeal.id)).where(Appeal.status == "WAITING_ADMIN_FIX"))
 
 
-def list_recent_audits(db: Session, limit: int) -> Sequence[Row]:
+def list_recent_audits(db: Session, limit: int, since: datetime | None = None) -> Sequence[Row]:
     """도메인마다 따로 저장한 결정·변경 이력을 시간순으로 합침."""
+    no_value = cast(null(), JSONB)
     logs = union_all(
         select(
             case(
@@ -102,6 +117,9 @@ def list_recent_audits(db: Session, limit: int) -> Sequence[Row]:
             HarnessRule.rule_code.label("target"),
             HarnessRuleChange.changed_by.label("actor_id"),
             HarnessRuleChange.changed_at.label("occurred_at"),
+            HarnessRuleChange.reason.label("reason"),
+            cast(HarnessRuleChange.before_value, JSONB).label("before_value"),
+            cast(HarnessRuleChange.after_value, JSONB).label("after_value"),
         ).join(HarnessRule, HarnessRule.id == HarnessRuleChange.rule_id),
         select(
             case(
@@ -111,29 +129,44 @@ def list_recent_audits(db: Session, limit: int) -> Sequence[Row]:
             cast(GuardrailDecision.report_id, String),
             GuardrailDecision.decided_by,
             GuardrailDecision.decided_at,
+            GuardrailDecision.reason,
+            no_value,
+            no_value,
         ),
         select(
             case((AppealDecision.decision == "APPROVE", "APPEAL_APPROVED"), else_="APPEAL_REJECTED"),
             cast(AppealDecision.appeal_id, String),
             AppealDecision.instructor_id,
             AppealDecision.decided_at,
+            AppealDecision.reason,
+            no_value,
+            no_value,
         ),
         select(
             literal("QUESTION_CORRECTED"),
             cast(AiQuestionRevision.question_id, String),
             AiQuestionRevision.revised_by,
             AiQuestionRevision.revised_at,
+            AiQuestionRevision.note,
+            AiQuestionRevision.before_value,
+            AiQuestionRevision.after_value,
         ),
         select(
             literal("CORRECTION_REJECTED"),
             AuditLog.target_id,
             AuditLog.actor_id,
             AuditLog.created_at,
+            AuditLog.reason,
+            AuditLog.before_value,
+            AuditLog.after_value,
         ).where(AuditLog.action_type == CORRECTION_REJECTED),
     ).subquery()
-    return db.execute(
-        select(logs.c.action, logs.c.target, User.nickname.label("actor_name"), logs.c.occurred_at)
+    query = (
+        select(logs, User.nickname.label("actor_name"))
         .outerjoin(User, User.id == logs.c.actor_id)
         .order_by(logs.c.occurred_at.desc())
         .limit(limit)
-    ).all()
+    )
+    if since:
+        query = query.where(logs.c.occurred_at >= since)
+    return db.execute(query).all()

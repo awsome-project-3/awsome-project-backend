@@ -12,6 +12,8 @@
 | 메서드와 경로 | 권한 | 용도 |
 | --- | --- | --- |
 | `GET /api/admin/monitoring/overview?range=1h` | 관리자 | 시스템 상태 전체. `range`는 `15m`, `1h`, `6h`, `24h` |
+| `POST /api/admin/monitoring/grafana-session` | 관리자 | 1시간 동안 Grafana를 볼 수 있는 쿠키 발급 |
+| `GET·POST /api/admin/grafana/*` | 위에서 받은 쿠키 | Grafana 읽기 전용 중계 |
 
 ## 구조
 
@@ -40,7 +42,7 @@ flowchart LR
 
 ### 파일별 역할
 
-공통 구조 `router → service → repository`를 따르고, 조회 항목과 화면 계산이 많아 네 파일만 추가
+공통 구조 `router → service → repository`를 따르고, 조회 항목과 화면 계산이 많아 필요한 파일만 추가
 
 | 파일 | 역할 | 수정하는 경우 |
 | --- | --- | --- |
@@ -50,6 +52,7 @@ flowchart LR
 | `collector.py` | 조회식 정의, 지표와 알람 동시 조회 | 새 지표나 알람 추가 |
 | `infra_status.py` | 워크로드, AWS 서비스, 서비스 연결 계산 | 인프라 영역의 표시 값 변경 |
 | `usage_status.py` | 요약, 핵심 지표, 추이, 튜터, LLM 비용 계산 | 사용 현황 영역의 표시 값 변경 |
+| `grafana.py` | Grafana 쿠키 발급과 중계 | 중계 범위 변경 |
 | `settings.py`, `values.py` | 조회 대상과 기준값, 공통 계산 | 지연 기준이나 인프라 이름 변경 |
 
 ## 결정 사항
@@ -62,6 +65,13 @@ flowchart LR
 | 결과를 10초 동안 재사용 | 여러 관리자가 봐도 AWS 호출이 늘지 않음 |
 | 알람 기준은 인프라 저장소에서 읽음 | 화면과 실제 알람의 기준이 달라지지 않음 |
 | 이미지 주소는 태그만 응답 | 주소에 AWS 계정 ID 포함 |
+
+### Grafana 중계
+
+- 새 탭은 로그인 토큰을 보내지 못해 별도 쿠키로 확인. `public_router`에 등록하지만 모든 요청에서 쿠키를 검사하고, 쿠키는 관리자에게만 발급
+- 쿠키는 Grafana 경로에서만 전송, 화면 코드에서 읽을 수 없음, 다른 사이트의 요청에는 전송하지 않음
+- 로그인·관리 경로는 차단. 로그인 토큰, 쿠키, 비밀 헤더는 Grafana에 전달하지 않음
+- 선택 이유와 비교는 인프라 저장소 `docs/decisions/D-015-grafana-access.md` 참조
 
 ## 값의 기준
 
