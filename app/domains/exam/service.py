@@ -149,6 +149,8 @@ def _finalize(
     repo.add_answers(db, session.id, graded, now)
     repo.set_score(db, session.id, _score(correct_count, scored_count), correct_count)
     repo.remove_live_status(db, session.id)
+    # 시간 종료는 접근할 때 닫으므로 실제 종료 시각(expires_at)으로 기록한다
+    repo.add_end_event(db, session.id, status, min(now, session.expires_at) if status == TIMED_OUT else now)
     db.commit()
     try:
         store.delete(session.id)

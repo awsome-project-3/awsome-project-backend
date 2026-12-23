@@ -10,6 +10,10 @@ SeatState = Literal["SEATED", "AWAY", "UNKNOWN"]
 ReportedHealth = Literal["OK", "CAMERA_ERROR", "INFERENCE_ERROR"]
 # 서버 판정까지 포함한 상태. DISCONNECTED·INFERENCE_DOWN은 서버만 정한다
 Health = Literal["OK", "CAMERA_ERROR", "INFERENCE_ERROR", "INFERENCE_DOWN", "DISCONNECTED"]
+# 상태 이벤트의 health. 세션이 닫히면 종료 사유(SUBMITTED: 제출 완료, TIMED_OUT: 시간 종료)로 한 번 남긴다
+EventHealth = Literal[
+    "OK", "CAMERA_ERROR", "INFERENCE_ERROR", "INFERENCE_DOWN", "DISCONNECTED", "SUBMITTED", "TIMED_OUT"
+]
 # 관제 화면 표시 상태. 응시 중 파랑, 자리 비움 빨강, 나머지 회색(사유 표시)
 DisplayState = Literal["IN_EXAM", "AWAY", "CAMERA_ERROR", "INFERENCE_DOWN", "DISCONNECTED"]
 
@@ -108,7 +112,9 @@ class YoloEventOut(BaseModel):
     course_title: str = Field(description="강의(과목) 이름")
     exam_title: str = Field(description="시험 이름")
     seat_state: SeatState = Field(description="바뀐 자리 확인 결과")
-    health: Health = Field(description="바뀐 장치 상태")
+    health: EventHealth = Field(
+        description="바뀐 장치 상태. 세션 종료 이벤트면 종료 사유(SUBMITTED: 제출 완료, TIMED_OUT: 시간 종료)"
+    )
     occurred_at: datetime = Field(description="상태가 바뀐 시각(서버 시계로 보정)")
     received_at: datetime = Field(description="서버가 기록한 시각")
 

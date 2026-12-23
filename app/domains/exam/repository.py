@@ -7,7 +7,7 @@ exam_sessions·exam_answers와 응시 시작·종료 시점의 vision_live_statu
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import column, delete, exists, insert, select, table, update
+from sqlalchemy import column, delete, exists, func, insert, select, table, update
 from sqlalchemy.orm import Session
 
 exams_t = table(
@@ -340,6 +340,23 @@ def set_score(db: Session, session_id: str, score: int, correct_count: int) -> N
 def remove_live_status(db: Session, session_id: str) -> None:
     """종료된 세션은 관제 화면에서 빠진다. vision_events 이력은 남긴다."""
     db.execute(delete(vision_live_status_t).where(vision_live_status_t.c.session_id == session_id))
+
+
+def add_end_event(db: Session, session_id: str, status: str, ended_at: datetime) -> None:
+    """세션 종료 이벤트. health에 종료 사유(SUBMITTED, TIMED_OUT)를 넣어 관제 이력에 '응시 중 → 제출 완료'로 남긴다.
+
+    늦게 기록된 이벤트보다 앞서지 않도록 직전 이벤트 시각 이후로 맞춘다.
+    """
+    e = vision_events_t.c
+    last_at = db.scalar(select(func.max(e.occurred_at)).where(e.session_id == session_id))
+    db.execute(
+        insert(vision_events_t).values(
+            session_id=session_id,
+            seat_state="UNKNOWN",
+            health=status,
+            occurred_at=max(ended_at, last_at) if last_at else ended_at,
+        )
+    )
 
 
 def list_answers(db: Session, session_id: str) -> dict[int, StoredAnswer]:
