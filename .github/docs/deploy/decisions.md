@@ -17,7 +17,7 @@ flowchart LR
     CI --> M["<b>develop 병합</b>"] --> D["<b>Deploy</b><br/>이미지 2종 빌드"]
   end
   D ==> ECR[("<b>ECR</b><br/>태그: 커밋 해시")]
-  ECR -->|"이미지 태그 변경"| INFRA["<b>인프라 저장소</b><br/>Argo CD가 API 배포"]
+  ECR -->|"운영 버전 자동 변경"| INFRA["<b>인프라 저장소</b><br/>Argo CD가 API 배포"]
   ECR ==>|"자동 갱신"| L["<b>RAG Lambda</b>"]
 
   class PR,CI,M,D edge
@@ -67,6 +67,9 @@ flowchart LR
 | --- | --- |
 | AWS Access Key 대신 GitHub OIDC 역할 사용 | 장기 키를 저장하지 않음. 역할은 `develop` 브랜치에서만 사용 가능 |
 | 이미지 태그는 커밋 해시 | 배포된 코드를 바로 확인. ECR에서 태그 덮어쓰기를 금지해 `latest` 사용 불가 |
+| 이미지 업로드 후 인프라 저장소의 운영 버전을 자동 변경 | `develop` 병합만으로 운영까지 배포. 배포 승인은 코드와 테스트를 볼 수 있는 백엔드 PR에서 1번 |
+| 최신 커밋일 때만 운영 버전 변경 | 이전 워크플로를 다시 실행해도 운영이 옛 버전으로 돌아가지 않음 |
+| 인프라 저장소 접근은 GitHub App 단기 토큰 | 개인 계정에 묶이지 않고 권한을 인프라 저장소의 파일 쓰기로 제한 |
 | 빌드를 마친 뒤 AWS 권한 획득 | 외부 패키지 설치 과정에 권한이 노출되지 않음 |
 | `requirements.txt`는 유지, 버전은 `constraints.txt`에서 고정 | 로컬 설치 방법을 바꾸지 않고 운영 버전만 고정 |
 | Lambda 이미지는 `--provenance=false`로 빌드 | 부가 정보가 붙은 이미지는 Lambda에서 사용 불가 |
@@ -126,5 +129,5 @@ ECR이 업로드된 이미지의 OS 패키지를 공개 취약점 목록(CVE)과
 
 - [ ] 기본 이미지 취약점 조치 ([조치 순서](#조치-순서))
 - [ ] `develop` 룰셋에 `verify`, `image` 통과 필수 추가
-- [ ] ECR 업로드 후 인프라 저장소 이미지 태그 갱신 자동화 (방식 협의 필요)
+- [ ] 운영 버전 자동 변경(`release-api`)의 첫 실행 확인
 - [x] Lambda 생성 후 `update-function-code` 단계 추가

@@ -74,3 +74,48 @@ jobs:
             --image-uri "$REGISTRY/$REPOSITORY:$GITHUB_SHA" --query LastUpdateStatus --output text
           aws lambda wait function-updated-v2 --function-name "$FUNCTION"
           aws lambda get-function-configuration --function-name "$FUNCTION" --query LastUpdateStatus --output text
+
+  # 이미지 2종을 모두 올린 뒤 인프라 저장소의 운영 버전 변경. 이후 Argo CD가 API 교체
+  release-api:
+    needs: image
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # 인프라 저장소 파일 쓰기만 가능한 단기 토큰. 작업이 끝나면 폐기됨
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: awsome-project-infra
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/awsome-project-infra
+          ref: develop
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Update API image tag
+        env:
+          VALUES: gitops/apps/api/values.yaml
+        run: |
+          # 이전 실행을 다시 돌려도 운영이 옛 버전으로 돌아가지 않도록 최신 커밋만 배포
+          latest=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/develop | cut -f1)
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "더 최신 커밋이 있어 배포 생략"
+            exit 0
+          fi
+          sed -i -E "s/^  tag: [0-9a-f]{40}$/  tag: $GITHUB_SHA/" "$VALUES"
+          grep -qx "  tag: $GITHUB_SHA" "$VALUES"
+          if git diff --quiet; then
+            echo "이미 배포된 버전"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: 운영 API 버전을 ${GITHUB_SHA::7}로 변경"
+          # 그사이 인프라에 다른 병합이 있으면 최신 상태에서 다시 시도
+          git push || { git pull --rebase; git push; }
