@@ -32,7 +32,7 @@ class AiUsage(BaseModel):
 class CostSummary(BaseModel):
     today_usd: Decimal
     month_usd: Decimal
-    month_budget_usd: Decimal = Field(description="기능별 하루 예산의 합 × 이번 달 일수")
+    month_budget_usd: Decimal = Field(description="기능별 하루 예산의 합 × 이번 달 일수. 최대 30달러")
     month_forecast_usd: Decimal = Field(description="기록을 시작한 날부터의 하루 평균으로 계산한 월말 예상")
     recorded_from: date | None = Field(description="이번 달 첫 기록 날짜. 기록이 없으면 null")
 

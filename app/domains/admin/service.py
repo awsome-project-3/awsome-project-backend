@@ -22,6 +22,7 @@ from app.domains.harness.models import CostDaily
 from app.domains.harness.repository import get_recent_counts, get_rules
 
 KST = timezone(timedelta(hours=9))
+MONTH_BUDGET_LIMIT_USD = Decimal(30)
 AUDIT_LIMIT = 5
 AUDIT_LOG_LIMIT = 500
 
@@ -38,7 +39,7 @@ def summarize_cost(costs: Sequence[CostDaily], daily_budget: Decimal, today: dat
     return CostSummary(
         today_usd=sum((cost.cost_usd for cost in costs if cost.stat_date == today), Decimal(0)),
         month_usd=month,
-        month_budget_usd=daily_budget * days_in_month,
+        month_budget_usd=min(daily_budget * days_in_month, MONTH_BUDGET_LIMIT_USD),
         month_forecast_usd=round(forecast, 4),
         recorded_from=recorded_from,
     )
