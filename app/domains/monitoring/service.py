@@ -17,8 +17,13 @@ from app.domains.monitoring.infra_status import (
     build_service_summaries,
     build_topology,
 )
-from app.domains.monitoring.repository import read_database_value
-from app.domains.monitoring.schemas import HarnessRuleStat, MonitoringOverview, TimeRange
+from app.domains.monitoring.repository import list_recent_prompts, read_database_value
+from app.domains.monitoring.schemas import (
+    HarnessRuleStat,
+    MonitoringOverview,
+    RecentPrompt,
+    TimeRange,
+)
 from app.domains.monitoring.usage_status import (
     build_key_metrics,
     build_llm_usage,
@@ -29,6 +34,7 @@ from app.domains.monitoring.usage_status import (
 from app.domains.monitoring.values import Collected
 
 CACHE_SECONDS = 10
+RECENT_PROMPT_LIMIT = 50
 
 
 def build_overview(db: Session, data: Collected, now: datetime) -> MonitoringOverview:
@@ -66,6 +72,13 @@ def build_overview(db: Session, data: Collected, now: datetime) -> MonitoringOve
         alarms=data.alarms,
         alarm_events=data.alarm_events,
     )
+
+
+def get_recent_prompts(db: Session) -> list[RecentPrompt]:
+    return [
+        RecentPrompt.model_validate(message)
+        for message in list_recent_prompts(db, RECENT_PROMPT_LIMIT)
+    ]
 
 
 _cache: dict[TimeRange, tuple[float, MonitoringOverview]] = {}

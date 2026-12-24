@@ -14,8 +14,10 @@ import boto3
 import httpx
 from botocore.config import Config
 from redis import Redis
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+from app.domains.tutor.models import TutorMessage
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +219,17 @@ def read_database_value(db: Session, statement: str) -> Any | None:
             return db.scalar(text(statement))
 
     return attempt("database", read)
+
+
+def list_recent_prompts(db: Session, limit: int) -> list[TutorMessage]:
+    return list(
+        db.scalars(
+            select(TutorMessage)
+            .where(TutorMessage.role == "USER")
+            .order_by(TutorMessage.created_at.desc(), TutorMessage.id.desc())
+            .limit(limit)
+        )
+    )
 
 
 # 공통

@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 TimeRange = Literal["15m", "1h", "6h", "24h"]
 HealthStatus = Literal["ok", "delayed", "down", "unknown"]
@@ -175,6 +175,14 @@ class ServiceSummary(BaseModel):
     status: HealthStatus
     load: str | None = Field(description="최근 24시간 p95 또는 현재 CPU. 호출이 없으면 null")
     version: str | None
+
+
+class RecentPrompt(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    content: str = Field(description="연락처와 이메일은 저장할 때 가려짐")
+    created_at: datetime
 
 
 class MonitoringOverview(BaseModel):
