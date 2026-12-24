@@ -14,7 +14,7 @@ from app.domains.auth.errors import AuthErrorCode
 from app.domains.auth.settings import AuthSecurity, https_required
 from app.domains.monitoring import grafana, service
 from app.domains.monitoring.errors import MonitoringErrorCode
-from app.domains.monitoring.schemas import MonitoringOverview, TimeRange
+from app.domains.monitoring.schemas import MonitoringOverview, RecentPrompt, TimeRange
 
 router = APIRouter(prefix="/admin/monitoring", tags=["시스템 상태"])
 
@@ -31,6 +31,18 @@ def get_overview(
     time_range: Annotated[TimeRange, Query(alias="range", description="그래프 조회 기간")] = "1h",
 ) -> MonitoringOverview:
     return service.get_overview(db, time_range)
+
+
+@router.get(
+    "/prompts",
+    summary="최근 사용자 질문 조회",
+    description="AI 튜터에 입력한 최근 질문 50개를 최신순으로 제공. 작성자 정보는 포함하지 않음",
+    responses=error_responses(AuthErrorCode.AUTH_REQUIRED, AuthErrorCode.AUTH_ADMIN_REQUIRED),
+    dependencies=[Depends(require_admin)],
+)
+def list_recent_prompts(db: Annotated[Session, Depends(get_db)]) -> list[RecentPrompt]:
+    return service.get_recent_prompts(db)
+
 
 @router.post(
     "/grafana-session",

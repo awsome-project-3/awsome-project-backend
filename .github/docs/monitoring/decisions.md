@@ -12,6 +12,7 @@
 | 메서드와 경로 | 권한 | 용도 |
 | --- | --- | --- |
 | `GET /api/admin/monitoring/overview?range=1h` | 관리자 | 시스템 상태 전체. `range`는 `15m`, `1h`, `6h`, `24h` |
+| `GET /api/admin/monitoring/prompts` | 관리자 | AI 튜터에 입력한 최근 질문 50개. 최신순 |
 | `POST /api/admin/monitoring/grafana-session` | 관리자 | 1시간 동안 Grafana를 볼 수 있는 쿠키 발급 |
 | `GET·POST /api/admin/grafana/*` | 위에서 받은 쿠키 | Grafana 읽기 전용 중계 |
 
@@ -72,6 +73,16 @@ flowchart LR
 - 쿠키는 Grafana 경로에서만 전송, 화면 코드에서 읽을 수 없음, 다른 사이트의 요청에는 전송하지 않음
 - 로그인·관리 경로는 차단. 로그인 토큰, 쿠키, 비밀 헤더는 Grafana에 전달하지 않음
 - 선택 이유와 비교는 인프라 저장소 `docs/decisions/D-015-grafana-access.md` 참조
+
+### 최근 사용자 질문
+
+| 항목 | 결정 | 이유 |
+| --- | --- | --- |
+| 목적 | AWS 학습과 관련 없는 질문을 찾아 하네스 규칙을 만들 때 참고 | AWS 학습 질문만 받는 서비스 |
+| 조회 범위 | `tutor_messages`에서 `role = USER`인 최근 50개 | 답변 제외 |
+| 제공 값 | 메시지 ID, 질문 내용, 작성 시각 | 작성자를 알 수 있는 닉네임, 사용자 ID, 대화 ID 제외 |
+| 개인정보 | 저장할 때 가려진 연락처와 이메일을 그대로 사용 | 이름 등 다른 정보는 가려지지 않으므로 관리자만 조회 |
+| 별도 API | `overview`와 분리 | 운영 대시보드도 `overview`를 사용하므로 질문 내용이 불필요하게 전달되는 것 방지 |
 
 ## 값의 기준
 

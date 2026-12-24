@@ -16,6 +16,7 @@ from app.domains.harness.models import CostDaily
 from app.domains.monitoring import collector, repository, service
 from app.domains.monitoring.repository import Sample, Series
 from app.domains.monitoring.values import Window, error_rates, fill
+from app.domains.tutor.models import TutorMessage, TutorThread
 
 URL = "/api/admin/monitoring/overview"
 ADMIN = 4
@@ -276,3 +277,37 @@ def test_only_admin_can_read(client, login, role):
 def test_unknown_range_is_rejected(client, login):
     login(ADMIN, "ADMIN")
     assert client.get(URL, params={"range": "7d"}).status_code == 422
+
+# 최근 사용자 질문
+
+
+def test_recent_prompts_are_latest_user_messages(client, login, db):
+    db.add(TutorThread(id="t", user_id=9, course_id=1, mode="LEARNING"))
+    db.flush()
+    start = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    db.add_all(
+        TutorMessage(
+            thread_id="t",
+            role=role,
+            content=f"{role} {minute}",
+            harness_result="PASSED",
+            request_id=f"r{minute}",
+            created_at=start + timedelta(minutes=minute),
+        )
+        for minute in range(55)
+        for role in ("USER", "ASSISTANT")
+    )
+    db.commit()
+    login(ADMIN, "ADMIN")
+
+    prompts = client.get("/api/admin/monitoring/prompts").json()
+
+    assert [prompt["content"] for prompt in prompts] == [f"USER {n}" for n in range(54, 4, -1)]
+    # 작성자를 알 수 있는 값은 내려보내지 않음
+    assert set(prompts[0]) == {"id", "content", "created_at"}
+
+
+@pytest.mark.parametrize("role", ["STUDENT", "INSTRUCTOR"])
+def test_only_admin_can_read_prompts(client, login, role):
+    login(1, role)
+    assert client.get("/api/admin/monitoring/prompts").status_code == 403
