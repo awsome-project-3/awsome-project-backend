@@ -56,6 +56,7 @@ class TrendSeries(BaseModel):
 class Trend(BaseModel):
     key: str
     title: str
+    description: str = Field(description="그래프가 무엇을 뜻하는지 설명")
     source: MetricSource
     unit: str
     value_unit: str | None = None
@@ -198,7 +199,7 @@ class MonitoringOverview(BaseModel):
     deployments: list[Deployment]
     aws_services: list[AwsService]
     llm_cost: LlmCost
-    model_request_count: int = Field(description="오늘 성공한 AI 모델 호출")
+    model_request_count: int | None = Field(description="선택한 기간에 성공한 AI 모델 호출")
     model_usage: list[ModelUsage]
     harness_rules: list[HarnessRuleStat] = Field(description="최근 30일")
     alarms: list[Alarm]

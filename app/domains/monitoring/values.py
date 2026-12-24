@@ -19,6 +19,12 @@ class Window:
     def size(self) -> int:
         return round((self.end - self.start).total_seconds() / self.step)
 
+    @property
+    def label(self) -> str:
+        """15분, 24시간"""
+        minutes = round((self.end - self.start).total_seconds() / 60)
+        return f"{minutes // 60}시간" if minutes >= 60 else f"{minutes}분"
+
 
 @dataclass(frozen=True)
 class Collected:
