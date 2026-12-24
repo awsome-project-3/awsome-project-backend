@@ -81,7 +81,12 @@ def test_forecast_uses_days_since_first_record():
     summary = summarize_cost(costs, Decimal(20), date(2026, 12, 23))
     # 이틀 평균 2달러로 남은 8일 계산
     assert (summary.today_usd, summary.month_usd, summary.month_forecast_usd) == (3, 4, 20)
-    assert (summary.month_budget_usd, summary.recorded_from) == (620, date(2026, 12, 22))
+    assert (summary.month_budget_usd, summary.recorded_from) == (30, date(2026, 12, 22))
+
+
+def test_month_budget_below_limit_uses_daily_budget():
+    summary = summarize_cost([], Decimal("0.5"), date(2026, 12, 23))
+    assert summary.month_budget_usd == Decimal("15.5")
 
 
 @pytest.fixture
