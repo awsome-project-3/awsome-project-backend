@@ -182,7 +182,7 @@ def test_overview_combines_sources(client, login, db, rules, settings, cloud):
             stat_date=datetime.now(KST).date(),
             feature="TUTOR",
             model="openai/gpt-test",
-            request_count=9,
+            request_count=100,  # 하루 기록이 아니라 선택한 기간의 지표로 세는지 확인
             cost_usd=Decimal("0.5"),
         )
     )
@@ -195,7 +195,7 @@ def test_overview_combines_sources(client, login, db, rules, settings, cloud):
     workload = body["cluster"]["workloads"][0]
     assert (workload["ready_pods"], workload["desired_pods"], workload["version"]) == (2, 2, "aaaaaaa")
     summaries = {item["name"]: item for item in body["services"]}
-    assert summaries["RAG 검색"]["load"] == "p95 400ms"
+    assert summaries["RAG 검색"]["load"] == "400ms"
     assert summaries["AI 튜터 (LangGraph)"]["status"] == "delayed"
     assert (summaries["API (FastAPI)"]["load"], summaries["API (FastAPI)"]["version"]) == (None, "aaaaaaa")
     assert summaries["RDS PostgreSQL"]["version"].startswith("17")
@@ -207,6 +207,24 @@ def test_overview_combines_sources(client, login, db, rules, settings, cloud):
     assert {item["code"] for item in body["harness_rules"]} == set(rules)
     # 이미지 주소에 있는 계정 ID가 응답에 없어야 함
     assert "ecr" not in client.get(URL).text
+
+
+@pytest.mark.parametrize(("time_range", "minutes", "label"), [("15m", 15, "15분"), ("24h", 1440, "24시간")])
+def test_usage_counts_follow_selected_range(
+    client, login, settings, rules, cloud, monkeypatch, time_range, minutes, label
+):
+    asked = {}
+    monkeypatch.setattr(
+        repository, "metric_data", lambda queries, end: asked.update(queries) or {n: [] for n in queries}
+    )
+    login(ADMIN, "ADMIN")
+    services = client.get(URL, params={"range": time_range}).json()["aws_services"]
+
+    end = datetime.now(timezone.utc)
+    for name in ("bedrock_calls", "lambda_runs"):
+        assert abs((end - asked[name].start).total_seconds() / 60 - minutes) < 2
+    labels = {metric["label"] for service in services for metric in service["metrics"]}
+    assert {f"실행 ({label})", f"임베딩 호출 ({label})"} <= labels
 
 
 def test_critical_alarm_marks_service_down(client, login, settings, rules, cloud):

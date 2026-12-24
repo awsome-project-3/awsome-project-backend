@@ -36,6 +36,12 @@ POD_QUERIES = {
 }
 
 
+def counted(metric: str, minutes: int, labels: str = "feature") -> str:
+    """기간 동안 늘어난 횟수. increase는 새로 시작한 파드의 첫 호출을 세지 않아 호출이 적으면 부정확함."""
+    last = f"max_over_time({metric}[{minutes}m])"
+    return f"sum by ({labels}) ({last} - ({metric} offset {minutes}m or {last} * 0))"
+
+
 def prometheus_queries(minutes: int) -> dict[str, str]:
     span = f"[{minutes}m]"
     rate = f"[{max(5, minutes)}m]"
@@ -45,10 +51,10 @@ def prometheus_queries(minutes: int) -> dict[str, str]:
         f"(rate(http_request_duration_seconds_bucket{NOT_TUTOR}{rate})))",
         "llm_p95": "histogram_quantile(0.95, sum by (le) "
         f"(rate(llm_request_duration_seconds_bucket{rate})))",
-        "llm_p95_feature": "histogram_quantile(0.95, sum by (le, feature) "
-        "(increase(llm_request_duration_seconds_bucket[24h])))",
-        "llm_count": "sum by (feature) (increase(llm_request_duration_seconds_count[24h]))",
-        "llm_failures": "sum by (feature) (increase(llm_request_failures_total[24h]))",
+        "llm_p95_feature": "histogram_quantile(0.95, "
+        f"{counted('llm_request_duration_seconds_bucket', minutes, 'le, feature')})",
+        "llm_count": counted("llm_request_duration_seconds_count", minutes),
+        "llm_failures": counted("llm_request_failures_total", minutes),
         **{
             f"{name}_p95_day": "histogram_quantile(0.95, sum by (le) "
             f"(increase({metric}[24h])))"
@@ -104,12 +110,24 @@ def collect_cloudwatch(window: Window) -> dict[str, list[tuple[float, float]]]:
         "rds_cpu": MetricQuery("AWS/RDS", "CPUUtilization", "Average", 60, recent, RDS),
         "rds_connections": MetricQuery("AWS/RDS", "DatabaseConnections", "Average", 60, recent, RDS),
         "rds_storage": MetricQuery("AWS/RDS", "FreeStorageSpace", "Average", 60, recent, RDS),
-        "lambda_runs": MetricQuery("AWS/Lambda", "Invocations", "Sum", 3600, day, LAMBDA),
-        "lambda_errors": MetricQuery("AWS/Lambda", "Errors", "Sum", 3600, day, LAMBDA),
-        "lambda_duration": MetricQuery("AWS/Lambda", "Duration", "Maximum", 3600, day, LAMBDA),
-        "bedrock_calls": MetricQuery("AWS/Bedrock", "Invocations", "Sum", 3600, day, TITAN),
-        "bedrock_throttles": MetricQuery("AWS/Bedrock", "InvocationThrottles", "Sum", 3600, day, TITAN),
-        "bedrock_latency": MetricQuery("AWS/Bedrock", "InvocationLatency", "Maximum", 3600, day, TITAN),
+        "lambda_runs": MetricQuery(
+            "AWS/Lambda", "Invocations", "Sum", window.step, window.start, LAMBDA
+        ),
+        "lambda_errors": MetricQuery(
+            "AWS/Lambda", "Errors", "Sum", window.step, window.start, LAMBDA
+        ),
+        "lambda_duration": MetricQuery(
+            "AWS/Lambda", "Duration", "Maximum", window.step, window.start, LAMBDA
+        ),
+        "bedrock_calls": MetricQuery(
+            "AWS/Bedrock", "Invocations", "Sum", window.step, window.start, TITAN
+        ),
+        "bedrock_throttles": MetricQuery(
+            "AWS/Bedrock", "InvocationThrottles", "Sum", window.step, window.start, TITAN
+        ),
+        "bedrock_latency": MetricQuery(
+            "AWS/Bedrock", "InvocationLatency", "Maximum", window.step, window.start, TITAN
+        ),
     }
     target = attempt("load_balancer", repository.load_balancer_dimensions)
     if target:

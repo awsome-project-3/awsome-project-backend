@@ -214,8 +214,8 @@ def build_aws_services(data: Collected, max_connections: int | None) -> list[Aws
             target_status,
             (
                 ("정상 대상", targets),
-                ("5xx", None if None in errors else f"{sum(errors):.0f}건"),
-                ("응답 p95", duration_text(None if latency is None else latency * 1000)),
+                ("서버 오류", None if None in errors else f"{sum(errors):.0f}건"),
+                ("응답 시간", duration_text(None if latency is None else latency * 1000)),
             ),
         ),
         (
@@ -243,7 +243,7 @@ def build_aws_services(data: Collected, max_connections: int | None) -> list[Aws
             "Lambda",
             judge(lambda_errors, 0),
             (
-                ("실행 (24시간)", number_text(data.aws_sum("lambda_runs"), "회")),
+                (f"실행 ({data.window.label})", number_text(data.aws_sum("lambda_runs"), "회")),
                 ("오류", number_text(lambda_errors, "건")),
                 ("최대 실행 시간", duration_text(data.aws_max("lambda_duration"))),
             ),
@@ -252,9 +252,9 @@ def build_aws_services(data: Collected, max_connections: int | None) -> list[Aws
             "Bedrock",
             judge(throttles, 0),
             (
-                ("임베딩 호출 (24시간)", number_text(data.aws_sum("bedrock_calls"), "회")),
+                (f"임베딩 호출 ({data.window.label})", number_text(data.aws_sum("bedrock_calls"), "회")),
                 ("호출 제한", number_text(throttles, "건")),
-                ("최대 지연", duration_text(data.aws_max("bedrock_latency"))),
+                ("최대 응답 시간", duration_text(data.aws_max("bedrock_latency"))),
             ),
         ),
     )
@@ -289,18 +289,18 @@ def build_topology(
     runs, run_errors = data.aws_sum("lambda_runs"), data.aws_sum("lambda_errors")
     none = "값 없음"
 
-    def p95(value: float | None) -> str:
-        return "최근 호출 없음" if value is None else f"p95 {duration_text(value * 1000)}"
+    def response_time(value: float | None) -> str:
+        return "최근 호출 없음" if value is None else f"응답 {duration_text(value * 1000)}"
 
     nodes: tuple[tuple[str, HealthStatus, str], ...] = (
         # 이 응답이 CloudFront를 거쳐 화면에 표시되므로 두 항목은 표시되는 것 자체가 정상
         ("cloudfront", "ok", "API 요청 전달 중"),
         ("frontend-s3", "ok", "OAC · 비공개"),
         ("alb", status_of["ALB"], f"정상 대상 {target_text}" if target_text else none),
-        ("api", api_status, none if requests is None else f"{requests:,.1f}건/분"),
+        ("api", api_status, none if requests is None else f"{requests:,.1f}건/m"),
         # MCP와 LiteLLM은 API 파드 안에서 실행됨
-        ("mcp", api_status, p95(docs_p95)),
-        ("litellm", "delayed" if (llm_p95 or 0) > LLM_LATENCY_LIMIT_S else api_status, p95(llm_p95)),
+        ("mcp", api_status, response_time(docs_p95)),
+        ("litellm", "delayed" if (llm_p95 or 0) > LLM_LATENCY_LIMIT_S else api_status, response_time(llm_p95)),
         (
             "argocd",
             "unknown" if not apps else "ok" if len(synced) == len(apps) else "delayed",
@@ -331,12 +331,12 @@ def build_topology(
         (
             "bedrock",
             status_of["Bedrock"],
-            none if calls is None else f"임베딩 {calls:,.0f}회 · 제한 {throttles or 0:.0f}건",
+            none if calls is None else f"{data.window.label} 임베딩 {calls:,.0f}회 · 제한 {throttles or 0:.0f}건",
         ),
         (
             "lambda",
             status_of["Lambda"],
-            none if runs is None or run_errors is None else f"24시간 {runs:.0f}회 · 오류 {run_errors:.0f}건",
+            none if runs is None or run_errors is None else f"{data.window.label} {runs:.0f}회 · 오류 {run_errors:.0f}건",
         ),
     )
     return [TopologyNode(id=id_, status=status, detail=detail) for id_, status, detail in nodes]
@@ -352,7 +352,7 @@ def build_service_summaries(
 
     def load(name: str) -> str | None:
         value = data.number(f"{name}_p95_day")
-        return None if value is None else f"p95 {duration_text(value * 1000)}"
+        return None if value is None else duration_text(value * 1000)
 
     def status(name: str, limit: float) -> HealthStatus:
         """API 파드 안에서 실행되므로 API가 정상일 때만 응답 시간으로 판단."""

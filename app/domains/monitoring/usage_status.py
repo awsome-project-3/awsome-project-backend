@@ -97,14 +97,14 @@ def build_key_metrics(data: Collected) -> list[KeyMetric]:
             key="api-requests",
             label="API 요청",
             value=None if api_requests is None else round(api_requests, 1),
-            unit="건/분",
+            unit="건/m",
             note="최근 5분 평균",
             status="unknown" if api_requests is None else "ok",
             series=round_values(fill(trend_values(data, "api_requests"), window), 1),
         ),
         KeyMetric(
             key="error-rate",
-            label="5xx 오류율",
+            label="서버 오류 비율",
             value=None if error_rate is None else round(error_rate, 2),
             unit="%",
             note=f"기준 {ERROR_RATE_LIMIT}% 이하",
@@ -113,7 +113,7 @@ def build_key_metrics(data: Collected) -> list[KeyMetric]:
         ),
         KeyMetric(
             key="api-latency",
-            label="API 지연 p95",
+            label="API 응답 시간",
             value=None if api_p95 is None else round(api_p95 * 1000),
             unit="ms",
             note=f"기준 {API_LATENCY_LIMIT_MS // 1000}s · AI 답변 제외",
@@ -125,7 +125,7 @@ def build_key_metrics(data: Collected) -> list[KeyMetric]:
         ),
         KeyMetric(
             key="llm-latency",
-            label="LLM 지연 p95",
+            label="AI 응답 시간",
             value=None if llm_p95 is None else round(llm_p95, 1),
             unit="s",
             note=f"기준 {LLM_LATENCY_LIMIT_S}s 이하",
@@ -155,9 +155,10 @@ def build_trends(data: Collected) -> list[Trend]:
         Trend(
             key="requests",
             title="분당 요청 수",
+            description="1분(m) 동안 들어온 요청 수",
             source="Prometheus",
-            unit="",
-            value_unit="건",
+            unit="건",
+            value_unit="건/m",
             threshold=None,
             **period,
             series=[
@@ -167,7 +168,8 @@ def build_trends(data: Collected) -> list[Trend]:
         ),
         Trend(
             key="llm-latency",
-            title="LLM 지연 p95",
+            title="AI 응답 시간",
+            description="요청 100번 중 95번은 이 시간(초, s) 안에 응답",
             source="Prometheus",
             unit="s",
             threshold=LLM_LATENCY_LIMIT_S,
@@ -179,14 +181,15 @@ def build_trends(data: Collected) -> list[Trend]:
         ),
         Trend(
             key="error-rate",
-            title="5xx 오류율",
+            title="서버 오류 비율",
+            description="서버 문제로 실패한 요청의 비율 (500번대 오류 코드)",
             source="CloudWatch",
             unit="%",
             threshold=ERROR_RATE_LIMIT,
             **period,
             series=[
                 TrendSeries(
-                    name="ALB",
+                    name="전체 요청",
                     values=round_values(error_rates(*count_errors(data, "alb", window)), 2),
                 )
             ],
@@ -217,7 +220,9 @@ def build_tutor_trace(data: Collected) -> TutorTrace:
     )
 
 
-def build_llm_usage(db: Session, data: Collected, today: date) -> tuple[LlmCost, int, list[ModelUsage]]:
+def build_llm_usage(
+    db: Session, data: Collected, today: date
+) -> tuple[LlmCost, int | None, list[ModelUsage]]:
     week = today - timedelta(days=6)
     month_start = today.replace(day=1)
     recorded = list_costs(db, min(week, month_start))
@@ -243,11 +248,13 @@ def build_llm_usage(db: Session, data: Collected, today: date) -> tuple[LlmCost,
         ],
     )
 
-    used = [cost for cost in costs if cost.stat_date == today]
-    total = sum(cost.request_count for cost in used)
+    # 횟수는 선택한 기간의 지표로 세고, 모델 이름은 기능별 마지막 비용 기록에서 읽음
+    latest = {cost.feature: cost for cost in sorted(recorded, key=lambda cost: cost.stat_date)}
     latencies = by_label(data.prometheus["llm_p95_feature"], "feature")
     counts = by_label(data.prometheus["llm_count"], "feature")
     failures = by_label(data.prometheus["llm_failures"], "feature")
+    used = [cost for feature, cost in latest.items() if counts.get(feature, 0) > 0]
+    total = sum(counts[cost.feature] for cost in used)
     models = []
     for cost in used:
         provider, _, model = cost.model.rpartition("/")
@@ -258,10 +265,10 @@ def build_llm_usage(db: Session, data: Collected, today: date) -> tuple[LlmCost,
             ModelUsage(
                 model=f"{PROVIDER_LABELS.get(provider, provider)} · {model}"
                 f" ({FEATURE_LABELS.get(cost.feature, cost.feature)})",
-                share_percent=round(100 * cost.request_count / total),
+                share_percent=round(100 * counts[cost.feature] / total),
                 error_percent=None if failed is None else (percent(failed, calls) or 0),
                 p95_latency_ms=None if latency is None else round(latency * 1000),
                 status=judge(latency, LLM_LATENCY_LIMIT_S),
             )
         )
-    return llm_cost, total, models
+    return llm_cost, None if data.prometheus["llm_count"] is None else round(total), models
