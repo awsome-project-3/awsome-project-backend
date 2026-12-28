@@ -49,6 +49,8 @@ jobs:
           PGPASSWORD: test
           TEST_DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/rag
           RAG_MIGRATION_DIR: ${{ github.workspace }}
+      # 병합 후 공개할 API 명세가 만들어지는지 확인
+      - run: python tools/api-docs/build.py
       # 빈 DB에 마이그레이션 전체를 적용해 실행 가능한지 확인
       - name: Check migrations
         run: |
