@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="272" height="62" viewBox="0 0 272 62" role="img" aria-label="RAG 파이프라인/검색, 학습하기/진도, 모의시험, YOLO 자리 확인/관제">
+  <g font-family="'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif" font-size="13" font-weight="700" text-anchor="middle">
+    <rect x="5" y="0" width="150" height="28" rx="14" fill="#D8E0ED"/><text x="80" y="18.5" fill="#2F4160">RAG 파이프라인/검색</text>
+    <rect x="161" y="0" width="106" height="28" rx="14" fill="#D8E0ED"/><text x="214" y="18.5" fill="#2F4160">학습하기/진도</text>
+    <rect x="20.5" y="34" width="75" height="28" rx="14" fill="#D8E0ED"/><text x="58" y="52.5" fill="#2F4160">모의시험</text>
+    <rect x="101.5" y="34" width="150" height="28" rx="14" fill="#D8E0ED"/><text x="176.5" y="52.5" fill="#2F4160">YOLO 자리 확인/관제</text>
+  </g>
+</svg>

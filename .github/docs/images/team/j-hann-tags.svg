@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="272" height="62" viewBox="0 0 272 62" role="img" aria-label="인증/인가, 백엔드 구조 설계, 시스템 모니터링, CI/CD 자동 배포">
+  <g font-family="'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif" font-size="13" font-weight="700" text-anchor="middle">
+    <rect x="31" y="0" width="80" height="28" rx="14" fill="#FFEBC8"/><text x="71" y="18.5" fill="#8A5200">인증/인가</text>
+    <rect x="117" y="0" width="124" height="28" rx="14" fill="#FFEBC8"/><text x="179" y="18.5" fill="#8A5200">백엔드 구조 설계</text>
+    <rect x="11" y="34" width="118" height="28" rx="14" fill="#FFEBC8"/><text x="70" y="52.5" fill="#8A5200">시스템 모니터링</text>
+    <rect x="135" y="34" width="126" height="28" rx="14" fill="#FFEBC8"/><text x="198" y="52.5" fill="#8A5200">CI/CD 자동 배포</text>
+  </g>
+</svg>

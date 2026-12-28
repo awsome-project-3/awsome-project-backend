@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="272" height="62" viewBox="0 0 272 62" role="img" aria-label="AI 튜터, LLM 하네스, AI 질문, 이의신청, 관리자 대시보드">
+  <g font-family="'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif" font-size="13" font-weight="700" text-anchor="middle">
+    <rect x="11.5" y="0" width="72" height="28" rx="14" fill="#DCEAFB"/><text x="47.5" y="18.5" fill="#245A99">AI 튜터</text>
+    <rect x="89.5" y="0" width="93" height="28" rx="14" fill="#DCEAFB"/><text x="136" y="18.5" fill="#245A99">LLM 하네스</text>
+    <rect x="188.5" y="0" width="72" height="28" rx="14" fill="#DCEAFB"/><text x="224.5" y="18.5" fill="#245A99">AI 질문</text>
+    <rect x="37" y="34" width="75" height="28" rx="14" fill="#DCEAFB"/><text x="74.5" y="52.5" fill="#245A99">이의신청</text>
+    <rect x="118" y="34" width="117" height="28" rx="14" fill="#DCEAFB"/><text x="176.5" y="52.5" fill="#245A99">관리자 대시보드</text>
+  </g>
+</svg>

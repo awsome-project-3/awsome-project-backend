@@ -16,6 +16,7 @@ venv/
 htmlcov/
 build/
 dist/
+site/
 *.egg-info/
 .aws-sam/
 

@@ -45,6 +45,7 @@ flowchart LR
 | `app/core/origin.py` | CloudFront 비밀 헤더 검증 |
 | `.github/workflows/ci.yml` | PR 검사 |
 | `.github/workflows/deploy.yml` | `develop` 병합 시 ECR 업로드 |
+| `.github/workflows/api-docs.yml` | `develop` 병합 시 공개용 API 명세 갱신 |
 
 ## CI/CD
 
@@ -53,6 +54,7 @@ flowchart LR
 | CI `verify` | `develop`·`main` 대상 PR | 전체 테스트(RAG는 전용 DB), 빈 DB에 마이그레이션 적용 | 없음 |
 | CI `image` | `develop`·`main` 대상 PR | 이미지 2종 빌드, API `/health` 응답과 Lambda 핸들러 로드 확인 | 없음 |
 | Deploy `image` | `develop` push, 수동 실행 | 이미지 2종 빌드 후 ECR 업로드, RAG Lambda 코드 갱신 | 배포 역할 |
+| API Docs | `develop` push(코드 변경 시), 수동 실행 | API 명세 생성 후 GitHub Pages 공개. 운영 배포와 분리 | 없음 |
 
 ### GitHub 설정
 
@@ -86,6 +88,24 @@ flowchart LR
 | 헤더 일치 | HTTPS로 인정, 접속자 IP는 `X-Forwarded-For` 끝에서 두 번째 값 사용 |
 | 헤더 불일치·누락 | 403 `ORIGIN_FORBIDDEN` |
 | `/health` | 검증 제외 |
+
+## API 명세 공개
+
+공개 주소: [AWSome API 명세](https://awsome-project-3.github.io/awsome-project-backend/)
+
+| 구분 | 사용 목적 |
+| --- | --- |
+| Swagger (`localhost:8000/docs`) | 개발 중 API 직접 실행 |
+| 공개 페이지 (GitHub Pages) | 외부에서 보는 읽기 전용 명세 |
+
+1. PR에서 명세가 만들어지는지 검사
+2. `develop` 병합 시 `api-docs.yml`이 `tools/api-docs/build.py` 실행
+3. FastAPI 코드에서 요청·응답, 권한, 오류 코드를 읽어 HTML 생성
+4. GitHub Pages에 공개
+
+- 생성한 HTML은 커밋하지 않음. 코드와 명세가 달라지는 상황 방지
+- 운영 배포와 분리. 명세 생성에 실패해도 서버 배포는 계속 진행
+- 새 도메인의 API는 "기타" 메뉴에 표시. 메뉴 위치는 `build.py`의 `GROUPS`에서 지정
 
 ## 작업 방법
 
