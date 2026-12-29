@@ -16,17 +16,29 @@ AWSome은 AWS를 공부하는 학습자가 AI 튜터에게 궁금한 점을 질�
   <tr>
     <td align="center" width="33%">
       <a href="https://youtu.be/hV7ozRKbyCg"><img src="https://img.youtube.com/vi/hV7ozRKbyCg/maxresdefault.jpg" width="100%" alt="회원가입과 로그인 시연 영상" /></a><br />
+<<<<<<< HEAD
+      <b>회원가입과 로그인</b><br />
+=======
       <b>01 회원가입과 로그인</b><br />
+>>>>>>> develop
       <a href="https://youtu.be/hV7ozRKbyCg"><img src="https://img.shields.io/badge/%EC%98%81%EC%83%81%20%EB%B3%B4%EA%B8%B0-64748B?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="영상 보기" /></a>
     </td>
     <td align="center" width="33%">
       <a href="https://youtu.be/ylb_DCyvQuc"><img src="https://img.youtube.com/vi/ylb_DCyvQuc/maxresdefault.jpg" width="100%" alt="역할별 접근 제어 시연 영상" /></a><br />
+<<<<<<< HEAD
+      <b>역할별 접근 제어</b><br />
+=======
       <b>02 역할별 접근 제어</b><br />
+>>>>>>> develop
       <a href="https://youtu.be/ylb_DCyvQuc"><img src="https://img.shields.io/badge/%EC%98%81%EC%83%81%20%EB%B3%B4%EA%B8%B0-64748B?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="영상 보기" /></a>
     </td>
     <td align="center" width="33%">
       <a href="https://youtu.be/cz6WKkgatyE"><img src="https://img.youtube.com/vi/cz6WKkgatyE/maxresdefault.jpg" width="100%" alt="로그아웃 시연 영상" /></a><br />
+<<<<<<< HEAD
+      <b>로그아웃</b><br />
+=======
       <b>03 로그아웃</b><br />
+>>>>>>> develop
       <a href="https://youtu.be/cz6WKkgatyE"><img src="https://img.shields.io/badge/%EC%98%81%EC%83%81%20%EB%B3%B4%EA%B8%B0-64748B?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="영상 보기" /></a>
     </td>
   </tr>
@@ -39,6 +51,45 @@ AWSome은 AWS를 공부하는 학습자가 AI 튜터에게 궁금한 점을 질�
 | 역할별 접근 제어 | 비로그인 접속 → 로그인 화면 이동, 권한 없는 주소 접속 → 역할별 첫 화면 이동 |
 | 로그아웃 | 로그아웃 → 이전 화면 주소로 재접속 → 로그인 화면 이동 |
 
+<<<<<<< HEAD
+### 학습과 모의시험
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/hp6944-OEd8"><img src="https://img.youtube.com/vi/hp6944-OEd8/maxresdefault.jpg" width="100%" alt="강의 검색 및 수강 신청 시연 영상" /></a><br />
+      <b>강의 검색 및 수강 신청</b><br />
+      <a href="https://youtu.be/hp6944-OEd8"><img src="https://img.shields.io/badge/%EC%98%81%EC%83%81%20%EB%B3%B4%EA%B8%B0-64748B?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="영상 보기" /></a>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/BjnkUUn0DxQ"><img src="https://img.youtube.com/vi/BjnkUUn0DxQ/maxresdefault.jpg" width="100%" alt="학습하기 시연 영상" /></a><br />
+      <b>학습하기</b><br />
+      <a href="https://youtu.be/BjnkUUn0DxQ"><img src="https://img.shields.io/badge/%EC%98%81%EC%83%81%20%EB%B3%B4%EA%B8%B0-64748B?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="영상 보기" /></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/Jrt23oXud4w"><img src="https://img.youtube.com/vi/Jrt23oXud4w/maxresdefault.jpg" width="100%" alt="모의시험 시연 영상" /></a><br />
+      <b>모의시험</b><br />
+      <a href="https://youtu.be/Jrt23oXud4w"><img src="https://img.shields.io/badge/%EC%98%81%EC%83%81%20%EB%B3%B4%EA%B8%B0-64748B?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="영상 보기" /></a>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/-6uX-lhS8Gc"><img src="https://img.youtube.com/vi/-6uX-lhS8Gc/maxresdefault.jpg" width="100%" alt="자리 확인 및 비전 관제 시연 영상" /></a><br />
+      <b>자리 확인 및 비전 관제</b><br />
+      <a href="https://youtu.be/-6uX-lhS8Gc"><img src="https://img.shields.io/badge/%EC%98%81%EC%83%81%20%EB%B3%B4%EA%B8%B0-64748B?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="영상 보기" /></a>
+    </td>
+  </tr>
+</table>
+
+| 기능 | 시연 내용 |
+| --- | --- |
+| 강의 검색 및 수강 신청 | 강의 목록 → 검색 → 바로 신청 → 학습하기로 이동 |
+| 학습하기 | 섹션 순서대로 학습 → 멈춘 곳부터 이어하기 → 모든 단원 완료 → 모의시험 활성화 |
+| 모의시험 | 카메라 자리 확인 → 문제 풀이 → 제출 → 채점 결과와 해설 확인 |
+| 자리 확인 및 비전 관제 | 자리 비움 감지 → 관리자 화면에 표시 → 다시 착석 → 상태 변경 이력 확인 |
+
+=======
+>>>>>>> develop
 ### AI 튜터와 LLM 가드레일
 
 <a href="https://www.youtube.com/watch?v=7bOP3nUEiiE">
